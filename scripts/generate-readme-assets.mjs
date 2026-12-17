@@ -81,15 +81,15 @@ async function captureLandingAssets(browser) {
   await page.goto(baseUrl, {
     waitUntil: "networkidle"
   });
-  // Let the looping demo play a few cards onto the line first.
-  await page.waitForTimeout(4500);
+  // Let the hand deal in and the clean round go down on the line first.
+  await page.waitForTimeout(4000);
   await page.screenshot({
     path: path.join(docsAssetDir, "readme-hero.png")
   });
 
-  await page.getByRole("button", { name: "How to play", exact: true }).click();
-  await page.waitForTimeout(500);
-  await page.locator("#how-to-play").screenshot({
+  await page.getByRole("button", { name: /^How to play/ }).click();
+  await page.waitForTimeout(900);
+  await page.locator(".rules-card").screenshot({
     path: path.join(docsAssetDir, "readme-how-to-play.png")
   });
 

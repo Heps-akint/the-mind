@@ -18,6 +18,7 @@
   --card: #f2eadb;
   --card-shade: #dcd2c1;
   --card-ink: #17212e;
+  --card-muted-ink: #4f5866;
   --you: #f4b547;
   --you-ink: #2b1b02;
   --partner: #8cc7ea;
@@ -196,7 +197,7 @@ input:focus-visible {
   stroke: var(--muted);
 }
 
-/* The 1 to 100 line, shared by the landing demo and the table */
+/* The 1 to 100 line, shared by the title table and the room */
 
 .line-scale {
   display: grid;
@@ -347,210 +348,6 @@ input:focus-visible {
   transform: translateX(-50%);
 }
 
-/* Landing */
-
-.landing-page {
-  position: relative;
-  background:
-    radial-gradient(ellipse 80% 60% at 50% 62%, var(--table-lift) 0%, var(--table) 38%, transparent 78%),
-    var(--bg);
-}
-
-.landing-page:not(.landing-page-rules-open) {
-  height: 100svh;
-  overflow: hidden;
-}
-
-.landing-hero {
-  height: 100svh;
-  min-height: 100svh;
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
-  justify-items: center;
-  gap: clamp(1rem, 3.5vh, 2.5rem);
-  padding: clamp(1rem, 3vh, 2rem) clamp(1rem, 4vw, 3rem) clamp(2.25rem, 5vh, 3.5rem);
-}
-
-.landing-hero > .wordmark {
-  justify-self: start;
-}
-
-.landing-copy {
-  width: min(64rem, 100%);
-  display: grid;
-  justify-items: center;
-  text-align: center;
-}
-
-.landing-copy h1 {
-  margin: 0;
-  font-size: clamp(2.6rem, min(8.4vw, 11vh), 7.5rem);
-  font-weight: 750;
-  font-stretch: 85%;
-  letter-spacing: -0.02em;
-  line-height: 0.95;
-  text-wrap: balance;
-}
-
-.landing-lead {
-  max-width: 34rem;
-  margin: clamp(0.75rem, 2vh, 1.4rem) 0 0;
-  color: var(--muted);
-  font-size: var(--text-body);
-  line-height: 1.5;
-  text-wrap: pretty;
-}
-
-.landing-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-  margin-top: clamp(0.9rem, 2.4vh, 1.75rem);
-}
-
-.landing-actions .ui-button-primary {
-  min-width: 11rem;
-}
-
-.inline-error {
-  margin: 1rem 0 0;
-  color: var(--danger);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.landing-demo {
-  --demo-card-h: clamp(4rem, min(20rem, 100cqh - 6.5rem), 20rem);
-  width: min(62rem, 100%);
-  min-height: 0;
-  display: grid;
-  align-content: center;
-  gap: clamp(0.5rem, 2vh, 1.25rem);
-  container-type: size;
-}
-
-.demo-card-slot {
-  display: grid;
-  justify-items: center;
-  gap: 0.6rem;
-}
-
-.demo-card {
-  height: var(--demo-card-h);
-  aspect-ratio: 0.72;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius-card);
-  background: var(--card);
-  color: var(--card-ink);
-  font-size: calc(var(--demo-card-h) * 0.42);
-  font-weight: 700;
-  font-stretch: 75%;
-  letter-spacing: -0.03em;
-  line-height: 1;
-  box-shadow: 0 18px 40px rgba(4, 10, 18, 0.45), 0 2px 0 rgba(255, 255, 255, 0.6) inset;
-}
-
-.demo-card-self {
-  box-shadow: 0 18px 40px rgba(4, 10, 18, 0.45), 0 0 0 3px var(--you);
-}
-
-.demo-card-partner {
-  box-shadow: 0 18px 40px rgba(4, 10, 18, 0.45), 0 0 0 3px var(--partner);
-}
-
-.demo-caption {
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.demo-caption-self {
-  color: var(--you);
-}
-
-.demo-caption-partner {
-  color: var(--partner);
-}
-
-.rules {
-  width: min(64rem, 100%);
-  margin: 0 auto;
-  padding: clamp(3.5rem, 9vw, 7rem) clamp(1rem, 4vw, 3rem) clamp(2rem, 5vw, 4rem);
-}
-
-.rules-intro {
-  max-width: 40rem;
-}
-
-.rules h2 {
-  margin: 0;
-  font-size: clamp(2.2rem, 5vw, 3.6rem);
-  font-weight: 750;
-  font-stretch: 85%;
-  letter-spacing: -0.02em;
-  line-height: 1;
-}
-
-.rules p {
-  margin: 0.5rem 0 0;
-  color: var(--muted);
-  line-height: 1.55;
-}
-
-.rules-intro p {
-  margin-top: 1rem;
-}
-
-.rules h3 {
-  margin: 0;
-  font-size: var(--text-heading);
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  line-height: 1.25;
-}
-
-.rules-steps {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2.5rem 3rem;
-  margin: 3rem 0 0;
-  padding: 0;
-  list-style: none;
-  counter-reset: step;
-}
-
-.rules-steps li {
-  position: relative;
-  padding-left: 3.25rem;
-  counter-increment: step;
-}
-
-.rules-steps li::before {
-  content: counter(step);
-  position: absolute;
-  top: -0.1rem;
-  left: 0;
-  width: 2.2rem;
-  height: 2.2rem;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--card);
-  color: var(--card-ink);
-  font-weight: 700;
-}
-
-.rules-recovery {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2rem 3rem;
-  margin-top: 3.5rem;
-  border-top: 1px solid var(--rule-soft);
-  padding-top: 2.5rem;
-}
-
 .attribution {
   margin: 0;
   padding: 1rem clamp(1rem, 4vw, 3rem) 1.25rem;
@@ -558,15 +355,6 @@ input:focus-visible {
   font-size: var(--text-sm);
   line-height: 1.45;
   text-align: center;
-}
-
-.landing-page:not(.landing-page-rules-open) > .attribution {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  padding-block: 0.5rem;
-  opacity: 0.8;
 }
 
 .attribution span {
@@ -579,8 +367,13 @@ input:focus-visible {
 .message-screen {
   min-height: 100svh;
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: 1fr auto;
   padding: clamp(1rem, 3vh, 2rem) clamp(1rem, 4vw, 3rem) 0;
+}
+
+.title-logo-small {
+  margin-bottom: 1.5rem;
+  font-size: clamp(2rem, 5vw, 2.75rem);
 }
 
 .message-block {
@@ -1467,6 +1260,384 @@ input:focus-visible {
   text-align: center;
 }
 
+/* Title table: the game table before anyone's sat down. It mirrors the room
+   layout (seat at the top, pile in the middle, line, your hand) so starting a
+   game feels like the same table filling up rather than a new page. */
+
+.title-screen {
+  --menu-card-h: clamp(8.75rem, 27svh, 14rem);
+  height: 100svh;
+  overflow: hidden;
+  padding: max(0.5rem, env(safe-area-inset-top)) clamp(0.75rem, 2.5vw, 2rem) max(0.5rem, env(safe-area-inset-bottom));
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 52%, var(--table-lift) 0%, var(--table) 42%, transparent 80%),
+    var(--bg);
+}
+
+.title-scene {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.game-board.title-board {
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+}
+
+.seat-empty .presence-dot {
+  border-style: dashed;
+  border-color: var(--partner);
+}
+
+.partner-backs-ghost i {
+  border: 1.5px dashed rgba(140, 199, 234, 0.45);
+  background: transparent;
+  box-shadow: none;
+}
+
+.partner-backs-ghost i + i {
+  margin-left: 0.35rem;
+}
+
+/* The pile spot holds the title until a card is played onto it. */
+.table-center.title-center {
+  overflow: visible;
+  place-items: center;
+}
+
+.title-lockup,
+.title-played {
+  grid-area: 1 / 1;
+}
+
+.title-lockup {
+  width: min(60rem, 100%);
+  display: grid;
+  justify-items: center;
+  gap: clamp(0.6rem, 2.2vh, 1.4rem);
+  padding-inline: 0.5rem;
+  text-align: center;
+}
+
+.title-logo {
+  margin: 0;
+  color: var(--card);
+  font-size: clamp(3.5rem, min(22vw, 19vh), 11.5rem);
+  font-weight: 800;
+  font-stretch: 75%;
+  letter-spacing: -0.015em;
+  line-height: 0.86;
+  white-space: nowrap;
+  /* A drop shadow on the whole word, not per glyph, so overlapping letters don't show seams. */
+  filter: drop-shadow(0 0.035em 0 rgba(4, 10, 18, 0.45));
+}
+
+.title-pitch {
+  max-width: 31rem;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.title-played {
+  position: relative;
+  z-index: 5;
+  display: grid;
+  justify-items: center;
+  gap: 0.75rem;
+}
+
+/* The line shows a clean round: the dots go down in order, then light up once. */
+.title-line .line-dot {
+  animation:
+    dot-land 360ms var(--ease) both,
+    dot-sing 900ms var(--ease) both;
+  animation-delay:
+    calc(650ms + var(--order, 0) * 150ms),
+    calc(2050ms + var(--order, 0) * 85ms);
+}
+
+/* Your hand: two menu cards, dealt in like a real hand. */
+
+.hand-zone.title-hand {
+  overflow: visible;
+}
+
+.menu-hand {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: clamp(0.75rem, 2vw, 1.5rem);
+  padding-top: 1.25rem;
+}
+
+.menu-card,
+.menu-card-gap {
+  height: var(--menu-card-h);
+  aspect-ratio: 0.72;
+  flex: none;
+}
+
+.menu-card {
+  position: relative;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 0.55rem;
+  border: 0;
+  border-radius: var(--radius-card);
+  padding: 1.6rem 0.85rem;
+  background: var(--card);
+  color: var(--card-ink);
+  text-align: center;
+  box-shadow: 0 12px 26px rgba(4, 10, 18, 0.45), 0 1px 0 rgba(255, 255, 255, 0.7) inset;
+}
+
+.menu-card strong {
+  font-size: calc(var(--menu-card-h) * 0.135);
+  font-weight: 750;
+  font-stretch: 80%;
+  letter-spacing: -0.02em;
+  line-height: 0.95;
+  text-wrap: balance;
+}
+
+.menu-card small {
+  color: var(--card-muted-ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.menu-card-corner {
+  position: absolute;
+  top: 0.55rem;
+  left: 0.65rem;
+  font-size: var(--text-body);
+  font-weight: 750;
+  font-stretch: 80%;
+  line-height: 1;
+}
+
+.menu-card-corner-end {
+  top: auto;
+  right: 0.65rem;
+  bottom: 0.55rem;
+  left: auto;
+  transform: rotate(180deg);
+}
+
+/* Same treatment as the playable card in a round: lifted, amber edge. */
+.menu-card-start {
+  box-shadow: 0 0 0 3px var(--you), 0 16px 36px rgba(4, 10, 18, 0.5), 0 0 36px rgba(244, 181, 71, 0.28);
+}
+
+.menu-card-start small {
+  color: #8a5a07;
+}
+
+.menu-card-rules {
+  background: var(--card-shade);
+}
+
+.menu-card-on-pile {
+  box-shadow: 0 22px 44px rgba(4, 10, 18, 0.5), 0 0 0 3px var(--you);
+}
+
+.menu-card:focus-visible {
+  outline-offset: 5px;
+}
+
+.table-actions.title-foot {
+  grid-template-columns: auto minmax(0, 1fr);
+  padding-top: 0.75rem;
+}
+
+.title-foot .shortcut-note {
+  text-align: left;
+  white-space: nowrap;
+}
+
+.title-foot .attribution {
+  padding: 0;
+  text-align: right;
+}
+
+.inline-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+/* The rules: a big printed card, grown out of the one in your hand. */
+
+.rules-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: max(0.75rem, env(safe-area-inset-top)) 0.75rem max(0.75rem, env(safe-area-inset-bottom));
+  background: rgba(8, 16, 25, 0.72);
+}
+
+.rules-card {
+  width: min(58rem, 100%);
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 18px;
+  background: var(--card);
+  color: var(--card-ink);
+  box-shadow: 0 30px 80px rgba(4, 10, 18, 0.6);
+}
+
+.rules-card :focus-visible {
+  outline-color: var(--card-ink);
+}
+
+.rules-card-body {
+  display: grid;
+  gap: 1.25rem;
+  padding: clamp(1.25rem, 3.5vw, 2.5rem);
+}
+
+.rules-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.rules-card h2 {
+  margin: 0;
+  font-size: clamp(2.4rem, 6vw, 3.75rem);
+  font-weight: 800;
+  font-stretch: 75%;
+  letter-spacing: -0.03em;
+  line-height: 0.9;
+}
+
+.rules-close {
+  width: 2.75rem;
+  height: 2.75rem;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(23, 33, 46, 0.22);
+  border-radius: 50%;
+  background: transparent;
+  transition: background-color 140ms var(--ease);
+}
+
+.rules-close:hover {
+  background: rgba(23, 33, 46, 0.07);
+}
+
+.rules-close svg {
+  width: 1.2rem;
+  height: 1.2rem;
+  fill: none;
+  stroke: var(--card-ink);
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+
+.rules-card-intro {
+  max-width: 42rem;
+  margin: 0;
+  color: var(--card-muted-ink);
+  line-height: 1.55;
+}
+
+.rules-card-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 1.5rem 2.5rem;
+}
+
+.rules-card-steps {
+  display: grid;
+  align-content: start;
+  gap: 1.1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.rules-card-steps li {
+  position: relative;
+  padding-left: 2.75rem;
+  counter-increment: step;
+}
+
+.rules-card-steps li::before {
+  content: counter(step);
+  position: absolute;
+  top: -0.1rem;
+  left: 0;
+  width: 1.9rem;
+  height: 1.9rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--card-ink);
+  color: var(--card);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.rules-card-extra {
+  display: grid;
+  align-content: start;
+  gap: 1.1rem;
+  margin: 0;
+  border-left: 1px solid rgba(23, 33, 46, 0.15);
+  padding-left: 2rem;
+}
+
+.rules-card h3,
+.rules-card dt {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.rules-card-steps p,
+.rules-card dd {
+  margin: 0.25rem 0 0;
+  color: var(--card-muted-ink);
+  line-height: 1.5;
+}
+
+.rules-card kbd {
+  border: 1px solid rgba(23, 33, 46, 0.25);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: #fbf6ec;
+  padding: 0.05rem 0.4rem;
+  color: var(--card-ink);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.ui-button-ink {
+  justify-self: start;
+  background: var(--card-ink);
+  color: var(--card);
+}
+
+.ui-button-ink:hover:not(:disabled) {
+  background: #26354a;
+}
+
 /* Responsive */
 
 @media (max-width: 860px) {
@@ -1490,9 +1661,26 @@ input:focus-visible {
     visibility: hidden;
   }
 
-  .rules-steps,
-  .rules-recovery {
-    grid-template-columns: 1fr;
+  .rules-card-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rules-card-extra {
+    border-left: 0;
+    border-top: 1px solid rgba(23, 33, 46, 0.15);
+    padding: 1.25rem 0 0;
+  }
+
+  .table-actions.title-foot {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .title-foot .shortcut-note {
+    display: none;
+  }
+
+  .title-foot .attribution {
+    text-align: center;
   }
 }
 
@@ -1530,12 +1718,16 @@ input:focus-visible {
     padding-inline: 1rem;
   }
 
-  .landing-actions .ui-button-primary {
-    min-width: 9.5rem;
+  .title-screen {
+    padding-inline: 0.6rem;
   }
 
-  .landing-hero {
-    padding-bottom: 5.25rem;
+}
+
+@media (max-width: 360px) {
+  /* Not enough room for the seat's explanation next to its name. */
+  .seat-empty .partner-id span {
+    display: none;
   }
 }
 
@@ -1604,8 +1796,13 @@ input:focus-visible {
     height: 2.5rem;
   }
 
-  .demo-caption {
+  .menu-card small {
     display: none;
+  }
+
+  .title-pitch {
+    font-size: var(--text-sm);
+    line-height: 1.4;
   }
 }
 

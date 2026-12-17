@@ -408,7 +408,7 @@ function startFocusedLevel(state: RoomEngineState, now: number): RoomEngineState
 
 export function readyForLevel(state: RoomEngineState, seatId: SeatId, now: number): EngineUpdate {
   if (state.phase !== "between_levels") {
-    throw new Error("The room is not waiting for level readiness.");
+    throw new Error("Not ready for that yet.");
   }
 
   const players = clonePlayers(state.players);
@@ -497,17 +497,17 @@ function loseGame(state: RoomEngineState, now: number): EngineUpdate {
 export function playLowestCard(state: RoomEngineState, seatId: SeatId, now: number): EngineUpdate {
   const advancedState = maybeAdvanceTimedPhase(state, now);
   if (advancedState.phase !== "in_round") {
-    throw new Error("Cards can only be played during a live round.");
+    throw new Error("Hang on, the round hasn't started yet.");
   }
   if (advancedState.pendingRequest !== null) {
-    throw new Error("Resolve the pending request before playing cards.");
+    throw new Error("Sort out the pause or star first.");
   }
 
   const players = clonePlayers(advancedState.players);
   const player = players[seatId];
   const playedValue = player.hand[0];
   if (playedValue === undefined) {
-    throw new Error("No cards left to play.");
+    throw new Error("You're out of cards.");
   }
 
   player.hand = player.hand.slice(1);
@@ -589,10 +589,10 @@ export function playLowestCard(state: RoomEngineState, seatId: SeatId, now: numb
 export function requestPause(state: RoomEngineState, seatId: SeatId, now: number): EngineUpdate {
   const advancedState = maybeAdvanceTimedPhase(state, now);
   if (advancedState.phase !== "in_round") {
-    throw new Error("Pause is only available during a live round.");
+    throw new Error("You can only pause during a round.");
   }
   if (advancedState.pendingRequest !== null) {
-    throw new Error("Another request is already pending.");
+    throw new Error("There's already a pause or star waiting.");
   }
   return {
     state: withStateUpdate(advancedState, now, {
@@ -612,7 +612,7 @@ export function requestPause(state: RoomEngineState, seatId: SeatId, now: number
 
 export function resumeRound(state: RoomEngineState, seatId: SeatId, now: number): EngineUpdate {
   if (state.phase !== "paused" || state.pendingRequest?.kind !== "pause") {
-    throw new Error("The room is not paused.");
+    throw new Error("It's not paused.");
   }
   const approvals = {
     ...state.pendingRequest.approvals,
@@ -643,13 +643,13 @@ export function resumeRound(state: RoomEngineState, seatId: SeatId, now: number)
 export function requestScan(state: RoomEngineState, seatId: SeatId, now: number): EngineUpdate {
   const advancedState = maybeAdvanceTimedPhase(state, now);
   if (advancedState.phase !== "in_round") {
-    throw new Error("A throwing star is only available during a live round.");
+    throw new Error("You can only throw a star during a round.");
   }
   if (advancedState.pendingRequest !== null) {
-    throw new Error("Another request is already pending.");
+    throw new Error("There's already a pause or star waiting.");
   }
   if (advancedState.scans <= 0) {
-    throw new Error("No throwing star left.");
+    throw new Error("No stars left.");
   }
 
   return {
@@ -676,7 +676,7 @@ export function respondScan(
 ): EngineUpdate {
   const advancedState = maybeAdvanceTimedPhase(state, now);
   if (advancedState.phase !== "in_round" || advancedState.pendingRequest?.kind !== "scan") {
-    throw new Error("No throwing-star vote is active.");
+    throw new Error("There's no star to answer.");
   }
 
   if (!accepted) {
@@ -761,7 +761,7 @@ export function respondScan(
 
 export function requestRematch(state: RoomEngineState, seatId: SeatId, now: number): EngineUpdate {
   if (state.phase !== "won" && state.phase !== "lost") {
-    throw new Error("Rematch is only available after the game ends.");
+    throw new Error("You can only play again once the game's over.");
   }
 
   const players = clonePlayers(state.players);

@@ -1,19 +1,22 @@
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { startTransition, useEffect, useId, useRef, useState } from "react";
-import type { CSSProperties, ReactNode, RefObject } from "react";
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
+import { startTransition, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import type { CSSProperties, ReactNode, Ref, RefObject } from "react";
 import {
   bootstrapResponseSchema,
   clientEventSchema,
   createRoomResponseSchema,
   FOCUS_TRANSITION_MS,
+  MAX_LEVEL,
   roomIdSchema,
   serverEventSchema,
+  STARTING_LIVES,
+  STARTING_SCANS,
   type ClientEvent,
   type RoomState,
   type SeatId
 } from "@shared/protocol";
 import { useRoomStore } from "@client/store";
-import { useRoomSounds, useSoundSettings } from "@client/card-sound";
+import { useRoomSounds, useSoundSettings, useTableSounds } from "@client/card-sound";
 import { APP_VERSION, PROTOCOL_VERSION } from "@shared/version";
 
 type RouteState =
@@ -105,18 +108,12 @@ function cardTilt(value: number): number {
   return ((value * 37) % 11) - 5;
 }
 
-function buttonClass(kind: "primary" | "secondary" | "text"): string {
+function buttonClass(kind: "primary" | "secondary" | "text" | "ink"): string {
   return classes("ui-button", `ui-button-${kind}`);
 }
 
 function describePresence(player: Player): string {
-  if (player.connected) {
-    return "Here";
-  }
-  if (player.hasJoined) {
-    return "Away";
-  }
-  return "Not joined yet";
+  return player.connected ? "Here" : "Away";
 }
 
 function isRoundLive(snapshot: RoomState, nowMs: number): boolean {
@@ -213,111 +210,25 @@ export function App() {
   }, []);
 
   return (
-    <main className="app-shell">
-      {route.kind === "landing" ? (
-        <LandingScreen />
-      ) : (
-        <RoomScreen roomId={route.roomId} token={route.token} />
-      )}
-    </main>
+    // "user" turns movement off (fades stay) for anyone who's asked their system for less motion.
+    <MotionConfig reducedMotion="user">
+      <main className="app-shell">
+        {route.kind === "landing" ? (
+          <LandingScreen />
+        ) : (
+          <RoomScreen roomId={route.roomId} token={route.token} />
+        )}
+      </main>
+    </MotionConfig>
   );
 }
 
 /* ------------------------------------------------------------------ */
-/* Landing                                                             */
+/* Title table                                                         */
 /* ------------------------------------------------------------------ */
 
-function LandingScreen() {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [showRules, setShowRules] = useState(false);
-  const reducedMotion = Boolean(useReducedMotion());
-
-  const createRoom = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const response = await fetch("/api/rooms", {
-        body: JSON.stringify({}),
-        headers: { "content-type": "application/json" },
-        method: "POST"
-      });
-      if (!response.ok) {
-        throw new Error("Couldn't open a room. Check your connection and try again.");
-      }
-      const payload = createRoomResponseSchema.parse(await readJsonOrThrow(response));
-      window.location.assign(payload.hostInviteUrl);
-    } catch (caughtError) {
-      setError(caughtError instanceof Error ? caughtError.message : "Couldn't open a room. Try again.");
-      setBusy(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!showRules) {
-      return undefined;
-    }
-    const frame = window.requestAnimationFrame(() => {
-      document.getElementById("how-to-play")?.scrollIntoView({
-        behavior: reducedMotion ? "auto" : "smooth",
-        block: "start"
-      });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [reducedMotion, showRules]);
-
-  const revealRules = () => {
-    if (showRules) {
-      document.getElementById("how-to-play")?.scrollIntoView({
-        behavior: reducedMotion ? "auto" : "smooth",
-        block: "start"
-      });
-      return;
-    }
-    setShowRules(true);
-  };
-
-  return (
-    <section className={classes("landing-page", showRules && "landing-page-rules-open")}>
-      <section className="landing-hero">
-        <p className="wordmark">The Mind</p>
-        <div className="landing-copy">
-          <h1>Play in order. Say nothing.</h1>
-          <p className="landing-lead">
-            A private card game for two. You each hold numbers the other can't see, and put them down lowest to highest on timing alone (no hints, no counting out loud).
-          </p>
-          <div className="landing-actions">
-            <button
-              className={buttonClass("primary")}
-              disabled={busy}
-              onClick={() => void createRoom()}
-              type="button"
-            >
-              {busy ? "Opening…" : "Open a room"}
-            </button>
-            <button
-              aria-controls="how-to-play"
-              aria-expanded={showRules}
-              className={buttonClass("text")}
-              onClick={revealRules}
-              type="button"
-            >
-              How to play
-            </button>
-          </div>
-          {error ? <p className="inline-error" role="alert">{error}</p> : null}
-        </div>
-        <LineDemo reducedMotion={reducedMotion} />
-      </section>
-
-      {showRules ? <HowToPlay /> : null}
-
-      <Attribution />
-    </section>
-  );
-}
-
-const demoPlays: Array<{ value: number; source: "self" | "partner" }> = [
+// A clean round drawn on the title table's line: amber is you, blue is them.
+const titleRound: Array<{ value: number; source: "self" | "partner" }> = [
   { source: "partner", value: 8 },
   { source: "self", value: 19 },
   { source: "self", value: 26 },
@@ -328,54 +239,194 @@ const demoPlays: Array<{ value: number; source: "self" | "partner" }> = [
   { source: "self", value: 96 }
 ];
 
-/** A looping miniature of a clean round, so the idea lands before any rules are read. */
-function LineDemo(props: { reducedMotion: boolean }) {
-  const [step, setStep] = useState(props.reducedMotion ? demoPlays.length : 1);
+// Long enough for the start card to reach the middle of the table before the page changes.
+const START_CARD_SETTLE_MS = 650;
+
+/**
+ * The opening screen is the game table before anyone's sat down: an empty seat
+ * across from you, the title where the pile goes, and a hand of two cards. You
+ * start a game by playing a card, the same way you'll play every card after it.
+ */
+function LandingScreen() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const reducedMotion = Boolean(useReducedMotion());
+  const { playCard } = useTableSounds();
+  const rulesTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const startGame = async () => {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    playCard(50);
+    const startedAt = Date.now();
+    try {
+      const response = await fetch("/api/rooms", {
+        body: JSON.stringify({}),
+        headers: { "content-type": "application/json" },
+        method: "POST"
+      });
+      if (!response.ok) {
+        throw new Error("Couldn't start a game. Check your connection and try again.");
+      }
+      const payload = createRoomResponseSchema.parse(await readJsonOrThrow(response));
+      const settleMs = (reducedMotion ? 0 : START_CARD_SETTLE_MS) - (Date.now() - startedAt);
+      if (settleMs > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, settleMs));
+      }
+      window.location.assign(payload.hostInviteUrl);
+    } catch (caughtError) {
+      setError(caughtError instanceof Error ? caughtError.message : "Couldn't start a game. Try again.");
+      setBusy(false);
+    }
+  };
+
+  // Space plays the start card, the same key that plays your lowest card in a round.
+  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (rulesOpen || event.repeat) {
+      return;
+    }
+    const target = event.target;
+    // A focused button already answers Space itself.
+    if (target instanceof HTMLElement && ["A", "BUTTON", "INPUT", "TEXTAREA"].includes(target.tagName)) {
+      return;
+    }
+    if (event.key === " ") {
+      event.preventDefault();
+      void startGame();
+    } else if (event.key.toLowerCase() === "f") {
+      void toggleFullscreen();
+    }
+  });
 
   useEffect(() => {
-    if (props.reducedMotion) {
-      return undefined;
-    }
-    const timer = window.setInterval(() => {
-      setStep((current) => (current >= demoPlays.length + 2 ? 1 : current + 1));
-    }, 1100);
-    return () => window.clearInterval(timer);
-  }, [props.reducedMotion]);
+    const listener = (event: KeyboardEvent) => onKeyDown(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
 
-  const shown = demoPlays.slice(0, Math.min(step, demoPlays.length));
-  const latest = shown[shown.length - 1];
+  const closeRules = () => {
+    setRulesOpen(false);
+    window.requestAnimationFrame(() => rulesTriggerRef.current?.focus());
+  };
 
   return (
-    <div aria-hidden="true" className="landing-demo">
-      <div className="demo-card-slot">
-        <AnimatePresence initial={false} mode="popLayout">
-          {latest ? (
+    <section className={classes("title-screen", busy && "title-screen-starting")}>
+      <div className="title-scene" inert={rulesOpen}>
+        <header className="room-bar title-bar">
+          <span aria-hidden="true" />
+          <LevelReadout level={1} maxLevel={MAX_LEVEL} />
+          <div className="room-status">
+            <ResourceIcons count={STARTING_LIVES} kind="life" label={`You start with ${countLabel(STARTING_LIVES, "life", "lives")}`} />
+            <ResourceIcons count={STARTING_SCANS} kind="star" label={`You start with ${countLabel(STARTING_SCANS, "throwing star")}`} />
+            <SoundToggle />
+          </div>
+        </header>
+
+        <section className="game-board title-board">
+          <EmptySeat />
+
+          <div className="table-center title-center">
+            {/* Title and played card share one grid cell, so one can fade out while the other arrives.
+                (popLayout would do this too, but it injects a <style> tag the CSP blocks.) */}
+            <AnimatePresence initial={false}>
+              {busy ? (
+                <motion.div
+                  animate={{ opacity: 1 }}
+                  className="title-played"
+                  initial={{ opacity: 1 }}
+                  key="played"
+                >
+                  <MenuCard kind="start" onPile />
+                  <p className="pile-caption pile-caption-self">Setting up your table…</p>
+                </motion.div>
+              ) : (
+                <motion.div
+                  animate={{ opacity: 1, scale: 1 }}
+                  className="title-lockup"
+                  exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.18 } }}
+                  initial={{ opacity: 0, scale: 0.97 }}
+                  key="title"
+                  transition={{ duration: 0.3, ease: revealEase }}
+                >
+                  <h1 className="title-logo">The Mind</h1>
+                  <p className="title-pitch">
+                    You both get cards from 1 to 100. Play them lowest to highest without talking, and see how far you get.
+                  </p>
+                  {error ? <p className="inline-error" role="alert">{error}</p> : null}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          <TitleLine />
+
+          <div className="hand-zone title-hand">
             <motion.div
-              animate={{ opacity: 1, rotate: cardTilt(latest.value), y: 0 }}
-              className={classes("demo-card", `demo-card-${latest.source}`)}
-              exit={{ opacity: 0, scale: 0.96 }}
-              initial={props.reducedMotion ? false : { opacity: 0, y: latest.source === "self" ? 36 : -36 }}
-              key={latest.value}
-              transition={cardSpring}
+              animate={{ opacity: 1, y: 0 }}
+              aria-label="Your hand"
+              className="menu-hand"
+              initial={reducedMotion ? false : { opacity: 0, y: 56 }}
+              role="group"
+              transition={{ ...cardSpring, delay: 0.15 }}
             >
-              {latest.value}
+              {busy ? null : <MenuCard kind="start" onClick={() => void startGame()} />}
+              {rulesOpen ? (
+                <span aria-hidden="true" className="menu-card-gap" />
+              ) : (
+                <MenuCard kind="rules" onClick={() => setRulesOpen(true)} ref={rulesTriggerRef} />
+              )}
             </motion.div>
-          ) : null}
-        </AnimatePresence>
-        {latest ? (
-          <span className={classes("demo-caption", `demo-caption-${latest.source}`)}>
-            {latest.source === "self" ? "You" : "Your partner"}
-          </span>
-        ) : null}
+          </div>
+
+          <footer className="table-actions title-foot">
+            <p className="shortcut-note">Space starts a game · F full screen</p>
+            <Attribution />
+          </footer>
+        </section>
       </div>
+
+      <AnimatePresence>
+        {rulesOpen ? <RulesCard onClose={closeRules} /> : null}
+      </AnimatePresence>
+    </section>
+  );
+}
+
+/** The seat across the table, before anyone's in it. Mirrors the partner lane in a room. */
+function EmptySeat() {
+  return (
+    <div className="partner-lane seat-empty">
+      <div className="partner-id">
+        <i aria-hidden="true" className="presence-dot presence-empty" />
+        <strong>Empty seat</strong>
+        <span>Whoever gets your link sits here</span>
+      </div>
+      <div aria-hidden="true" className="partner-hand">
+        <div className="partner-backs partner-backs-ghost">
+          <i />
+          <i />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The 1 to 100 line with a finished round on it. The dots go down in order, then light up once. */
+function TitleLine() {
+  return (
+    <div aria-hidden="true" className="number-line title-line">
       <div className="line-scale">
         <span>1</span>
         <div className="line-track">
-          {shown.map((play) => (
+          {titleRound.map((play, index) => (
             <i
               className={classes("line-dot", `line-dot-${play.source}`)}
               key={play.value}
-              style={{ left: linePosition(play.value) }}
+              style={{ "--order": index, left: linePosition(play.value) } as CSSProperties}
             />
           ))}
         </div>
@@ -385,55 +436,188 @@ function LineDemo(props: { reducedMotion: boolean }) {
   );
 }
 
-function HowToPlay() {
+/**
+ * A menu option drawn as a card in your hand. The start card shares a layout id
+ * with its copy on the pile, so playing it moves it to the middle of the table.
+ */
+function MenuCard({ kind, onClick, onPile = false, ref }: {
+  kind: "start" | "rules";
+  onClick?: () => void;
+  onPile?: boolean;
+  ref?: Ref<HTMLButtonElement>;
+}) {
+  const start = kind === "start";
+  const corner = start ? "1" : "?";
+  const face = (
+    <>
+      <span aria-hidden="true" className="menu-card-corner">{corner}</span>
+      <strong>{start ? "Start a game" : "How to play"}</strong>
+      <small>{start ? "You'll get a link to send" : "All the rules on one card"}</small>
+      <span aria-hidden="true" className="menu-card-corner menu-card-corner-end">{corner}</span>
+    </>
+  );
+
+  if (onPile) {
+    return (
+      <motion.div
+        animate={{ rotate: -4 }}
+        className="menu-card menu-card-start menu-card-on-pile"
+        layoutId="start-card"
+        transition={cardSpring}
+      >
+        {face}
+      </motion.div>
+    );
+  }
+
   return (
-    <section className="rules" id="how-to-play">
-      <div className="rules-intro">
-        <h2>How a round works</h2>
-        <p>
-          Level 1 deals you one card each, level 2 deals two, and so on all the way up to 12. Once a round starts it's no numbers, no hints and no counting out loud. It's all timing.
-        </p>
-      </div>
-      <ol className="rules-steps">
-        <li>
-          <h3>Open a room and send the link</h3>
-          <p>One of you opens a room and sends the invite. No accounts or codes needed.</p>
-        </li>
-        <li>
-          <h3>Both hit Ready, then go quiet</h3>
-          <p>You'll hear a bowl and see a ring close. That's your cue to stop talking until the level's done.</p>
-        </li>
-        <li>
-          <h3>Play when it feels right</h3>
-          <p>You can only play your lowest card. Low numbers tend to go quickly, high ones can wait a bit.</p>
-        </li>
-        <li>
-          <h3>Empty both hands to clear the level</h3>
-          <p>Every card played has to be higher than the one before it.</p>
-        </li>
-      </ol>
-      <div className="rules-recovery">
-        <div>
-          <h3>If a card is played too early</h3>
-          <p>You lose a life, and any lower cards still in your hands get thrown out so the round can carry on.</p>
-        </div>
-        <div>
-          <h3>If you're both stuck</h3>
-          <p>Ask for a throwing star. If the other person agrees, you both drop your lowest card.</p>
-        </div>
-        <div>
-          <h3>Keys</h3>
-          <p>Space plays your lowest card. P pauses, T asks for a star and F goes full screen.</p>
-        </div>
-      </div>
-    </section>
+    <motion.button
+      animate={{ opacity: 1, y: start ? -10 : 0 }}
+      className={classes("menu-card", start ? "menu-card-start" : "menu-card-rules")}
+      initial={false}
+      layout
+      layoutId={start ? "start-card" : "rules-card"}
+      onClick={onClick}
+      ref={ref}
+      transition={cardSpring}
+      type="button"
+      whileHover={{ y: start ? -18 : -8 }}
+      whileTap={{ scale: 0.97, y: start ? -4 : 0 }}
+    >
+      {face}
+    </motion.button>
+  );
+}
+
+/** The rules, grown out of the "How to play" card in your hand. */
+function RulesCard(props: { onClose: () => void }) {
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const titleId = useId();
+  const { onClose } = props;
+
+  useEffect(() => {
+    closeRef.current?.focus({ preventScroll: true });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  return (
+    <motion.div
+      animate={{ opacity: 1 }}
+      className="rules-backdrop"
+      exit={{ opacity: 0, transition: { duration: 0.2 } }}
+      initial={{ opacity: 0 }}
+      onClick={onClose}
+      transition={{ duration: 0.2 }}
+    >
+      <motion.section
+        aria-labelledby={titleId}
+        aria-modal="true"
+        className="rules-card"
+        layoutId="rules-card"
+        onClick={(event) => event.stopPropagation()}
+        role="dialog"
+        transition={cardSpring}
+      >
+        <motion.div
+          animate={{ opacity: 1, transition: { delay: 0.16, duration: 0.2 } }}
+          className="rules-card-body"
+          exit={{ opacity: 0, transition: { duration: 0.06 } }}
+          initial={{ opacity: 0 }}
+        >
+          <header className="rules-card-head">
+            <h2 id={titleId}>How to play</h2>
+            <button aria-label="Close the rules" className="rules-close" onClick={onClose} ref={closeRef} type="button">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </header>
+          <p className="rules-card-intro">
+            There are 12 levels. You get one card each on level 1, two on level 2, and so on up to 12. Cards go from 1 to 100 and you can't see each other's.
+          </p>
+          <div className="rules-card-columns">
+            <ol className="rules-card-steps">
+              <li>
+                <h3>Start a game and send the link</h3>
+                <p>One of you starts a game and sends the other the link. They just open it and they're in (no account or anything).</p>
+              </li>
+              <li>
+                <h3>Both press Ready, then stop talking</h3>
+                <p>You'll hear a bowl and see a ring close. From then on, no talking until the level's done.</p>
+              </li>
+              <li>
+                <h3>Play your lowest card when it feels right</h3>
+                <p>You can only ever play your lowest card. If it's low, don't sit on it too long. If it's high, give it a bit.</p>
+              </li>
+              <li>
+                <h3>Get both hands empty</h3>
+                <p>Every card has to be higher than the last one played. Empty both hands and that's the level done.</p>
+              </li>
+            </ol>
+            <dl className="rules-card-extra">
+              <div>
+                <dt>If a card's played too early</dt>
+                <dd>You lose a life. Any lower cards still in your hands get thrown out, so you can carry on with the level.</dd>
+              </div>
+              <div>
+                <dt>If you're both stuck</dt>
+                <dd>Either of you can ask to throw a star. If the other says yes, you both throw out your lowest card.</dd>
+              </div>
+              <div>
+                <dt>Lives and stars</dt>
+                <dd>You start with 2 lives and 1 star. Clearing levels 2, 5 and 8 gets you a star, and levels 3, 6 and 9 get you a life.</dd>
+              </div>
+              <div>
+                <dt>Keys</dt>
+                <dd><kbd>Space</kbd> plays your lowest card, <kbd>P</kbd> pauses, <kbd>T</kbd> asks for a star and <kbd>F</kbd> goes full screen.</dd>
+              </div>
+            </dl>
+          </div>
+          <button className={buttonClass("ink")} onClick={onClose} type="button">Back to the table</button>
+        </motion.div>
+      </motion.section>
+    </motion.div>
+  );
+}
+
+function SpeakerIcon(props: { on: boolean }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24">
+      <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+      {props.on ? (
+        <path className="icon-stroke" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" />
+      ) : (
+        <path className="icon-stroke" d="M16 9.5l5 5m0-5l-5 5" />
+      )}
+    </svg>
+  );
+}
+
+function SoundToggle() {
+  const effects = useSoundSettings((state) => state.effects);
+  const setEffects = useSoundSettings((state) => state.setEffects);
+  return (
+    <button
+      aria-label="Sound"
+      aria-pressed={effects}
+      className={classes("icon-button", !effects && "icon-button-muted")}
+      onClick={() => setEffects(!effects)}
+      title={effects ? "Sound on" : "Sound off"}
+      type="button"
+    >
+      <SpeakerIcon on={effects} />
+    </button>
   );
 }
 
 function Attribution() {
   return (
     <p className="attribution">
-      Unofficial fan-made adaptation inspired by <cite>The Mind</cite>. The game and its mechanics are not original to this project.
+      Unofficial fan-made version of <cite>The Mind</cite>. The game itself isn't mine, I just built a way to play it online.
       <span aria-label={`Version ${APP_VERSION}`}>v{APP_VERSION}</span>
     </p>
   );
@@ -442,8 +626,8 @@ function Attribution() {
 function CenteredMessage(props: { title: string; body: string; action?: ReactNode }) {
   return (
     <section className="message-screen">
-      <p className="wordmark">The Mind</p>
       <div className="message-block">
+        <p className="title-logo title-logo-small">The Mind</p>
         <h1>{props.title}</h1>
         <p>{props.body}</p>
         {props.action ? <div className="message-action">{props.action}</div> : null}
@@ -509,7 +693,7 @@ function RoomScreen(props: { roomId: string; token: string | null }) {
   if (!props.token) {
     return (
       <CenteredMessage
-        action={<a className={buttonClass("secondary")} href="/">Back to the start</a>}
+        action={<a className={buttonClass("secondary")} href="/">Back to the table</a>}
         body="The private part of the invite got cut off. Ask for the full link again and it should work."
         title="This link is missing a bit"
       />
@@ -658,6 +842,7 @@ function RoomScreen(props: { roomId: string; token: string | null }) {
         <HandZone
           isRoundInteractive={isRoundInteractive && snapshot.pendingRequest === null && !connectionInterrupted}
           onPlay={playLowestCard}
+          partnerName={other.displayName}
           phase={snapshot.phase}
           self={self}
         />
@@ -703,8 +888,9 @@ function LevelReadout(props: { level: number; maxLevel: number }) {
   );
 }
 
-function ResourceIcons(props: { kind: "life" | "star"; count: number }) {
-  const label = props.kind === "life" ? countLabel(props.count, "life", "lives") : countLabel(props.count, "throwing star");
+function ResourceIcons(props: { kind: "life" | "star"; count: number; label?: string }) {
+  const label = props.label
+    ?? (props.kind === "life" ? countLabel(props.count, "life", "lives") : countLabel(props.count, "throwing star"));
   const shown = Math.min(props.count, 5);
   return (
     <div aria-label={label} className={classes("resource", `resource-${props.kind}`)} role="img" title={label}>
@@ -750,7 +936,7 @@ function TableState(props: {
         <p>
           {other.hasJoined
             ? "Setting things up…"
-            : "Send them the invite link. They can join straight from it, no account needed."}
+            : "Send them the link. They just open it and they're in (no account needed)."}
         </p>
         {snapshot.inviteLink && !other.hasJoined ? <CopyInviteButton inviteLink={snapshot.inviteLink} primary /> : null}
         <NameEditor key={self.displayName} onSubmit={props.onRename} value={self.displayName} />
@@ -768,8 +954,8 @@ function TableState(props: {
           </svg>
           <strong>{Math.max(1, Math.ceil(props.focusRemainingMs / 1000))}</strong>
         </div>
-        <h2>Get quiet</h2>
-        <p>The round starts when the ring closes.</p>
+        <h2>No more talking</h2>
+        <p>Cards are live once the ring closes.</p>
       </>
     );
   } else if (snapshot.phase === "won" || snapshot.phase === "lost") {
@@ -779,7 +965,7 @@ function TableState(props: {
     content = (
       <>
         <h2>{won ? "All 12 levels done" : "Out of lives"}</h2>
-        <p>{won ? "You read each other the whole way up. Not bad at all." : `You made it to level ${reached}. Same room, fresh cards. Go again?`}</p>
+        <p>{won ? "That's the whole game done. Not bad at all." : `You got to level ${reached}. Want another go?`}</p>
         <ReadinessRow other={other} self={self} />
         <button
           className={buttonClass("primary")}
@@ -787,7 +973,7 @@ function TableState(props: {
           onClick={() => props.sendEvent({ type: "request_rematch" })}
           type="button"
         >
-          {self.ready ? `Waiting for ${other.displayName}` : "Rematch"}
+          {self.ready ? `Waiting for ${other.displayName}` : "Play again"}
         </button>
       </>
     );
@@ -798,7 +984,7 @@ function TableState(props: {
       <>
         {cleared ? <p className="state-kicker">Level {cleared.level} done</p> : null}
         <h2>Level {snapshot.currentLevel}</h2>
-        <p>{countLabel(snapshot.currentLevel, "card")} each this time.</p>
+        <p>You each get {countLabel(snapshot.currentLevel, "card")} this time.</p>
         {cleared && (cleared.rewards.life || cleared.rewards.scan) ? (
           <div className="reward-row">
             {cleared.rewards.life ? <span className="reward reward-life">+1 life</span> : null}
@@ -845,6 +1031,10 @@ function ReadinessRow(props: { self: Player; other: Player }) {
 }
 
 function PartnerLane(props: { player: Player; phase: RoomState["phase"] }) {
+  // Until they've opened the link, it's the same empty seat you saw on the title table.
+  if (!props.player.hasJoined) {
+    return <EmptySeat />;
+  }
   const visibleBacks = Math.min(props.player.handCount, 8);
   const presence = describePresence(props.player);
   return (
@@ -887,7 +1077,7 @@ function PileStack(props: {
     return (
       <div className="empty-pile">
         <i aria-hidden="true" />
-        <span>Whoever has the lowest card goes first.</span>
+        <span>Whoever's got the lowest card goes first.</span>
       </div>
     );
   }
@@ -903,7 +1093,7 @@ function PileStack(props: {
     } else if (latest.resolution === "scan_discard") {
       caption = "Thrown out with a star";
     } else if (latest.resolution === "misplay_discard") {
-      caption = "Thrown out after the slip";
+      caption = "Thrown out after the mistake";
     } else {
       caption = `${who} played ${latest.value}`;
     }
@@ -1027,6 +1217,7 @@ function NumberLine(props: {
 
 function HandZone(props: {
   self: Player;
+  partnerName: string;
   phase: RoomState["phase"];
   isRoundInteractive: boolean;
   onPlay: () => void;
@@ -1084,7 +1275,7 @@ function HandZone(props: {
           </div>
         ) : (
           <div className="empty-hand">
-            <span>{roundStarted ? "You're out of cards. It's on your partner now." : "Your cards will show up here."}</span>
+            <span>{roundStarted ? `You're out of cards. It's down to ${props.partnerName} now.` : "Your cards go here."}</span>
           </div>
         )}
       </div>
@@ -1105,14 +1296,17 @@ function PendingRequestPanel(props: {
   const partnerName = props.snapshot.players[props.selfSeatId === "host" ? "guest" : "host"].displayName;
   const isAwaitingViewer = !pending.approvals[props.selfSeatId];
   const isPause = pending.kind === "pause";
+  // Whoever asked has already said yes, so the other person is the one who answers.
   const title = isPause
-    ? "Round paused"
-    : isAwaitingViewer ? "Throw a star?" : "Star requested";
+    ? isAwaitingViewer ? `${partnerName} paused` : "Paused"
+    : isAwaitingViewer ? `${partnerName} wants to throw a star` : "Throwing a star?";
   const body = isAwaitingViewer
     ? isPause
-      ? "Talk it through if you need to. Resume when you're both ready."
-      : `${partnerName} asked. You'd both drop your lowest card.`
-    : `Waiting on ${partnerName}.`;
+      ? "You can talk now if you need to. Carry on when you're both ready."
+      : "If you say yes, you both throw out your lowest card."
+    : isPause
+      ? `Waiting for ${partnerName} to carry on.`
+      : `Waiting for ${partnerName} to say yes or no.`;
 
   return (
     <motion.div
@@ -1130,15 +1324,15 @@ function PendingRequestPanel(props: {
         <div className="request-actions">
           {isPause ? (
             <button className={buttonClass("primary")} onClick={() => props.sendEvent({ type: "resume_round" })} type="button">
-              Resume
+              Carry on
             </button>
           ) : (
             <>
               <button className={buttonClass("primary")} onClick={() => props.sendEvent({ accepted: true, type: "respond_scan" })} type="button">
-                Throw star
+                Throw it
               </button>
               <button className={buttonClass("text")} onClick={() => props.sendEvent({ accepted: false, type: "respond_scan" })} type="button">
-                Keep it
+                Not yet
               </button>
             </>
           )}
@@ -1188,14 +1382,7 @@ function SettingsMenu(props: { name: string; inviteLink: string | null; onRename
         onClick={() => setOpen((value) => !value)}
         type="button"
       >
-        <svg aria-hidden="true" viewBox="0 0 24 24">
-          <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
-          {effects ? (
-            <path className="icon-stroke" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" />
-          ) : (
-            <path className="icon-stroke" d="M16 9.5l5 5m0-5l-5 5" />
-          )}
-        </svg>
+        <SpeakerIcon on={effects} />
       </button>
       <AnimatePresence>
         {open ? (
@@ -1257,7 +1444,7 @@ function CopyInviteButton(props: { inviteLink: string; primary?: boolean }) {
       }}
       type="button"
     >
-      {copied ? "Link copied" : "Copy invite"}
+      {copied ? "Copied" : "Copy link"}
     </button>
   );
 }
@@ -1338,10 +1525,10 @@ function useRoomSession(roomId: string, token: string | null) {
           }
           throw new Error(
             response.status === 400
-              ? "App version mismatch. Refresh the page, then reopen the invite."
+              ? "This page is out of date. Refresh it, then open the link again."
               : response.status === 401
-                ? "Invite link is invalid or expired."
-                : "Couldn't join the room."
+                ? "That link doesn't work any more. Ask for a new one."
+                : "Couldn't get you into the game. Try again in a sec."
           );
         }
         const payload = bootstrapResponseSchema.parse(await readJsonOrThrow(response));
@@ -1391,7 +1578,7 @@ function useRoomSession(roomId: string, token: string | null) {
           return;
         }
         setConnectionState("error");
-        setError(caughtError instanceof Error ? caughtError.message : "Couldn't join the room.");
+        setError(caughtError instanceof Error ? caughtError.message : "Couldn't get you into the game. Try again in a sec.");
       }
     };
 

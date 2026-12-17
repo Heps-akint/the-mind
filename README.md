@@ -4,7 +4,7 @@
 
 **A private, real-time version of *The Mind* for two people.**
 
-Open a room, send one link and get quiet.
+Start a game, send the link, and see how far you get without talking.
 
 <a href="https://the-mind-online.hephyz.workers.dev"><img alt="Play online" src="https://img.shields.io/badge/Play_online-f4b547?style=for-the-badge"></a>
 &nbsp;
@@ -12,7 +12,7 @@ Open a room, send one link and get quiet.
 
 <br>
 
-<img src="docs/assets/readme-hero.png" alt="The Mind landing screen" width="900">
+<img src="docs/assets/readme-hero.png" alt="The first screen: an empty seat across the table, the title where the pile goes, and your hand with Start a game and How to play" width="900">
 
 </div>
 
@@ -47,7 +47,7 @@ So this is about as simple as I could make it:
 
 You each get some numbered cards (1 to 100) that only you can see. Between you, you have to play every card onto one pile from lowest to highest, without talking. That's it really, the hard part is the timing.
 
-1. **Open a room** and send the invite link to the other person.
+1. **Start a game** by playing the card in your hand, then send the link to the other person.
 2. When you're both in, press **Ready**.
 3. A bowl sounds and a ring closes on screen. That's your cue to stop talking.
 4. **Play your lowest card when it feels right.** You can only ever play your lowest one.
@@ -62,14 +62,20 @@ You each get some numbered cards (1 to 100) that only you can see. Between you, 
 | What happened | What it costs |
 | --- | --- |
 | A card is played while a lower one is still in someone's hand | You lose a life, and the lower cards get thrown out so the round can carry on |
-| You're both stuck and nobody wants to go | One of you asks for a **throwing star**. If the other agrees, you both drop your lowest card |
-| You run out of lives | The run ends. Press **Rematch** for fresh cards in the same room |
+| You're both stuck and nobody wants to go | One of you asks for a **throwing star**. If the other says yes, you both throw out your lowest card |
+| You run out of lives | The run ends. Press **Play again** for fresh cards in the same room |
 
 You start with 2 lives and 1 throwing star. Clearing levels 2, 5 and 8 earns another star, and clearing levels 3, 6 and 9 earns another life.
 
 <br>
 
 ## What you'll see
+
+### The first screen
+
+It's the table before anyone's sat down. The menu is the hand at the bottom: play **Start a game** and it goes onto the pile like any other card, then you get your link to send. **How to play** opens all the rules on one card.
+
+<img src="docs/assets/readme-how-to-play.png" alt="The rules, printed on one big card" width="760">
 
 ### A clean round
 
@@ -250,4 +256,4 @@ python scripts/finalize-readme-assets.py
 
 ## Attribution
 
-This is an unofficial fan-made adaptation inspired by *The Mind*. The game and its mechanics aren't original to this project.
+This is an unofficial fan-made version of *The Mind*. The game itself isn't mine, I just built a way to play it online.

@@ -808,8 +808,38 @@ export function createSoundEngine(): SoundEngine {
 }
 
 /* ------------------------------------------------------------------ */
-/* React hook                                                          */
+/* React hooks                                                         */
 /* ------------------------------------------------------------------ */
+
+/**
+ * Sound for the title table, before there's a room. Playing a menu card makes
+ * the same note a real card would, so the first thing you hear is the game.
+ */
+export function useTableSounds() {
+  const engineRef = useRef<SoundEngine | null>(null);
+
+  useEffect(() => {
+    const engine = createSoundEngine();
+    engineRef.current = engine;
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  return {
+    playCard: (value: number) => {
+      const engine = engineRef.current;
+      if (!engine) {
+        return;
+      }
+      // The click is the user gesture that lets the browser start audio, so unlock first.
+      void engine.unlock().then(() => {
+        engine.play([{ kind: "card", resolution: "played", source: "self", value }]);
+      });
+    }
+  };
+}
 
 export function useRoomSounds(snapshot: RoomState | null) {
   const engineRef = useRef<SoundEngine | null>(null);

@@ -162,8 +162,8 @@ test("rematch deals fresh opening hands in the same room", async ({
   await expect.poll(async () => (await renderText(page)).phase).toBe("lost");
   await expect.poll(async () => (await renderText(guestPage)).phase).toBe("lost");
 
-  await page.getByRole("button", { name: "Rematch" }).click();
-  await guestPage.getByRole("button", { name: "Rematch" }).click();
+  await page.getByRole("button", { name: "Play again" }).click();
+  await guestPage.getByRole("button", { name: "Play again" }).click();
 
   await expect.poll(async () => (await renderText(page)).phase).toBe("between_levels");
   await expect.poll(async () => (await renderText(guestPage)).phase).toBe("between_levels");
@@ -298,64 +298,46 @@ test("the full room remains usable without scrolling at 320 by 568", async ({
   await guestContext.close();
 });
 
-test("landing fits one screen until how to play reveals the rules", async ({ page }) => {
+test("title table fits a small phone and the rules open over it", async ({ page }) => {
   await page.setViewportSize({ height: 568, width: 320 });
   await page.goto("/");
-
-  await expect(page.locator("#how-to-play")).toHaveCount(0);
   await expectRoomFitsViewport(page);
-  const collapsedScale = await page.evaluate(() => {
-    const hero = document.querySelector(".landing-hero");
-    const headline = document.querySelector(".landing-copy h1");
-    if (!hero || !headline) {
-      throw new Error("Landing hero was not rendered.");
-    }
-    return {
-      headlineFontSize: getComputedStyle(headline).fontSize,
-      headlineHeight: headline.getBoundingClientRect().height,
-      heroHeight: hero.getBoundingClientRect().height
-    };
-  });
 
-  const howToPlay = page.getByRole("button", { name: "How to play" });
-  await expect(howToPlay).toHaveAttribute("aria-expanded", "false");
+  const howToPlay = page.getByRole("button", { name: /^How to play/ });
   await howToPlay.click();
 
-  await expect(page.locator("#how-to-play")).toBeVisible();
-  await expect(howToPlay).toHaveAttribute("aria-expanded", "true");
-  const expandedDimensions = await page.evaluate(() => {
-    const hero = document.querySelector(".landing-hero");
-    const headline = document.querySelector(".landing-copy h1");
-    if (!hero || !headline) {
-      throw new Error("Expanded landing hero was not rendered.");
-    }
-    return {
-      headlineFontSize: getComputedStyle(headline).fontSize,
-      headlineHeight: headline.getBoundingClientRect().height,
-      heroHeight: hero.getBoundingClientRect().height,
-      innerHeight: window.innerHeight,
-      scrollHeight: document.documentElement.scrollHeight
-    };
-  });
-  expect(expandedDimensions.scrollHeight).toBeGreaterThan(expandedDimensions.innerHeight);
-  expect(expandedDimensions.heroHeight).toBe(collapsedScale.heroHeight);
-  expect(expandedDimensions.headlineHeight).toBeCloseTo(collapsedScale.headlineHeight, 2);
-  expect(expandedDimensions.headlineFontSize).toBe(collapsedScale.headlineFontSize);
+  const rules = page.getByRole("dialog", { name: "How to play" });
+  await expect(rules).toBeVisible();
+  await expect(page.getByRole("button", { name: "Close the rules" })).toBeFocused();
+  // The rules scroll inside their card, so the page itself still doesn't.
+  await expectRoomFitsViewport(page);
+
+  await page.keyboard.press("Escape");
+  await expect(rules).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^How to play/ })).toBeFocused();
 });
 
-test("wide landing keeps both actions inside the viewport", async ({ page }) => {
+test("wide title table keeps the whole hand inside the viewport", async ({ page }) => {
   await page.setViewportSize({ height: 990, width: 1920 });
   await page.goto("/");
   await expectRoomFitsViewport(page);
 
-  const openRoom = page.getByRole("button", { name: "Open a room" });
-  const howToPlay = page.getByRole("button", { name: "How to play" });
-  await expect(openRoom).toBeVisible();
-  await expect(howToPlay).toBeVisible();
-
-  const actionBounds = await page.locator(".landing-actions").boundingBox();
-  expect(actionBounds).not.toBeNull();
-  expect((actionBounds?.y ?? 0) + (actionBounds?.height ?? 0)).toBeLessThanOrEqual(990);
+  for (const name of [/^Start a game/, /^How to play/]) {
+    const card = page.getByRole("button", { name });
+    await expect(card).toBeVisible();
+    // The hand deals in from below the table, so wait for it to settle before measuring.
+    await expect.poll(async () => {
+      const bounds = await card.boundingBox();
+      return (bounds?.y ?? Infinity) + (bounds?.height ?? 0);
+    }).toBeLessThanOrEqual(990);
+  }
 });
 
+test("playing the start card opens a room with an empty seat", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /^Start a game/ }).click();
 
+  await page.waitForURL(/\/room\/[a-z0-9]+$/u);
+  await expect.poll(async () => (await renderText(page)).phase).toBe("waiting");
+  await expect(page.getByText("Empty seat")).toBeVisible();
+});

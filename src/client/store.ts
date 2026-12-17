@@ -59,7 +59,7 @@ function bannerFromEvent(event: ServerEvent): BannerState | null {
       return {
         effect: null,
         tone: event.resumed ? "neutral" : "warning",
-        text: event.resumed ? "Back on." : "Round paused."
+        text: event.resumed ? "Back on." : "Paused."
       };
     case "scan_state_changed":
       return {
@@ -69,7 +69,7 @@ function bannerFromEvent(event: ServerEvent): BannerState | null {
           ? event.accepted
             ? "Star thrown."
             : "Star kept for later."
-          : "Throwing star requested."
+          : "Someone wants to throw a star."
       };
     case "level_cleared":
       return {

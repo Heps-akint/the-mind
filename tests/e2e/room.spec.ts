@@ -1,5 +1,14 @@
-import { expect, test, type APIRequestContext, type Browser, type Page } from "@playwright/test";
+import { expect, test as base, type APIRequestContext, type Browser, type Page } from "@playwright/test";
 import { createRoomResponseSchema, FOCUS_TRANSITION_MS } from "@shared/protocol";
+
+// New rooms are limited per person, and locally everyone looks like the same person.
+// Each test sends its own address, the way Cloudflare does for real players.
+const test = base.extend({
+  // eslint-disable-next-line no-empty-pattern -- Playwright needs the braces
+  extraHTTPHeaders: async ({}, provide, testInfo) => {
+    await provide({ "cf-connecting-ip": testInfo.testId });
+  }
+});
 
 interface RenderedCard {
   value: number;

@@ -20,13 +20,13 @@ import {
   createPublicRoomState,
   createRoomEngineState,
   leaveRoom,
+  liftHand,
   maybeAdvanceTimedPhase,
+  placeHand,
   playLowestCard,
-  readyForLevel,
   requestPause,
   requestRematch,
   requestScan,
-  resumeRound,
   respondScan,
   setConnectionState,
   setPlayerName,
@@ -115,6 +115,8 @@ export class RoomDurableObject extends DurableObjectBase<RoomDurableObjectEnv> {
     env: RoomDurableObjectEnv
   ) {
     super(state, env);
+    // Answered by the runtime without waking the room, so a player can check their line is really open.
+    state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -193,26 +195,26 @@ export class RoomDurableObject extends DurableObjectBase<RoomDurableObjectEnv> {
           });
           return;
         }
-        case "ready_for_level": {
-          await this.persistUpdate(document, readyForLevel(document.engine, attachment.seatId, now), now, {
+        case "hand_down": {
+          await this.persistUpdate(document, placeHand(document.engine, attachment.seatId, now), now, {
+            seatId: attachment.seatId
+          });
+          return;
+        }
+        case "hand_up": {
+          await this.persistUpdate(document, liftHand(document.engine, attachment.seatId, now), now, {
             seatId: attachment.seatId
           });
           return;
         }
         case "play_lowest_card": {
-          await this.persistUpdate(document, playLowestCard(document.engine, attachment.seatId, now), now, {
+          await this.persistUpdate(document, playLowestCard(document.engine, attachment.seatId, now, event.card), now, {
             seatId: attachment.seatId
           });
           return;
         }
         case "request_pause": {
           await this.persistUpdate(document, requestPause(document.engine, attachment.seatId, now), now, {
-            seatId: attachment.seatId
-          });
-          return;
-        }
-        case "resume_round": {
-          await this.persistUpdate(document, resumeRound(document.engine, attachment.seatId, now), now, {
             seatId: attachment.seatId
           });
           return;

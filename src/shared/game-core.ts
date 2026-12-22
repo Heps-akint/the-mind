@@ -7,6 +7,7 @@ import {
   STARTING_SCANS,
   type CreateRoomRequest,
   type LevelReward,
+  type PauseCause,
   type PendingRequest,
   type ResolvedCard,
   type RoomPhase,
@@ -61,6 +62,9 @@ export type EngineEventType =
   | "level_cleared"
   | "game_won"
   | "game_lost";
+
+// Letting go this close to the end counts as having held on.
+const LIFT_GRACE_MS = 150;
 
 export interface EngineUpdate {
   state: RoomEngineState;
@@ -269,7 +273,10 @@ export function maybeAdvanceTimedPhase(state: RoomEngineState, now: number): Roo
   return {
     ...state,
     phase: "in_round",
-    transitionEndsAt: null
+    pendingRequest: null,
+    summary: null,
+    transitionEndsAt: null,
+    players: readyFlagsCleared(clonePlayers(state.players))
   };
 }
 
@@ -348,11 +355,37 @@ export function bootstrapSeat(state: RoomEngineState, seatId: SeatId, now: numbe
     joinedAt: players[seatId].joinedAt ?? now,
     lastSeenAt: now
   };
-  const nextPhase = state.phase === "waiting" && bothPlayersJoined({ ...state, players }) ? "between_levels" : state.phase;
-  return withStateUpdate(state, now, {
-    players,
-    phase: nextPhase
-  });
+  const joined = withStateUpdate(state, now, { players });
+  return state.phase === "waiting" && bothPlayersJoined(joined) ? dealLevel(joined) : joined;
+}
+
+/** Deals the current level face up to each player, so you can look before you put your hand down. */
+function dealLevel(state: RoomEngineState): RoomEngineState {
+  const players = readyFlagsCleared(clonePlayers(state.players));
+  const hands = dealHands(state, state.currentLevel);
+  players.host.hand = hands.host;
+  players.guest.hand = hands.guest;
+  return { ...state, phase: "between_levels", players };
+}
+
+/** Stops a round where it is. Both hands go back on the table before it carries on. */
+function pauseRound(state: RoomEngineState, cause: PauseCause, seatId: SeatId): RoomEngineState {
+  return {
+    ...state,
+    phase: "paused",
+    pendingRequest: { cause, kind: "pause", requesterSeatId: seatId },
+    transitionEndsAt: null,
+    players: readyFlagsCleared(clonePlayers(state.players))
+  };
+}
+
+/** Someone let go before the ring closed: back to wherever the hands went down from. */
+function breakFocus(state: RoomEngineState): RoomEngineState {
+  return {
+    ...state,
+    phase: state.pendingRequest?.kind === "pause" ? "paused" : "between_levels",
+    transitionEndsAt: null
+  };
 }
 
 export function setConnectionState(
@@ -361,14 +394,25 @@ export function setConnectionState(
   connected: boolean,
   now: number
 ): EngineUpdate {
-  const players = clonePlayers(state.players);
+  let next = maybeAdvanceTimedPhase(state, now);
+  if (next.phase === "focus_transition") {
+    next = breakFocus(next);
+  } else if (next.phase === "in_round" && !connected) {
+    // Nobody should lose a life because the other person's signal went.
+    next = pauseRound(next, "dropped", seatId);
+  }
+
+  const players = clonePlayers(next.players);
+  const gameOver = next.phase === "won" || next.phase === "lost";
   players[seatId] = {
     ...players[seatId],
     connected,
-    lastSeenAt: now
+    lastSeenAt: now,
+    // A hand can't still be on the table if its owner has only just connected, or gone.
+    ready: gameOver ? players[seatId].ready : false
   };
   return {
-    state: withStateUpdate(state, now, { players }),
+    state: withStateUpdate(next, now, { players }),
     eventType: "player_presence_changed"
   };
 }
@@ -391,43 +435,59 @@ export function setPlayerName(
   };
 }
 
-function startFocusedLevel(state: RoomEngineState, now: number): RoomEngineState {
-  const players = readyFlagsCleared(clonePlayers(state.players));
-  const hands = dealHands(state, state.currentLevel);
-  players.host.hand = hands.host;
-  players.guest.hand = hands.guest;
-  return withStateUpdate(state, now, {
+function startFocus(state: RoomEngineState, now: number): RoomEngineState {
+  const resuming = state.phase === "paused";
+  const dealt = resuming || !allHandsEmpty(state) ? state : dealLevel(state);
+  const players = clonePlayers(dealt.players);
+  players.host.ready = true;
+  players.guest.ready = true;
+  return {
+    ...dealt,
     phase: "focus_transition",
-    pendingRequest: null,
-    summary: null,
-    transitionEndsAt: now + FOCUS_TRANSITION_MS,
+    pile: resuming ? dealt.pile : [],
     players,
-    pile: []
-  });
+    transitionEndsAt: now + FOCUS_TRANSITION_MS
+  };
 }
 
-export function readyForLevel(state: RoomEngineState, seatId: SeatId, now: number): EngineUpdate {
-  if (state.phase !== "between_levels") {
-    throw new Error("Not ready for that yet.");
+/**
+ * Hand down on the table. When both are down the ring starts closing, and the
+ * round goes live if they stay there. Same ritual for a new level and after any stop.
+ */
+export function placeHand(state: RoomEngineState, seatId: SeatId, now: number): EngineUpdate {
+  const current = maybeAdvanceTimedPhase(state, now);
+  if (current.phase !== "between_levels" && current.phase !== "paused") {
+    // A late or repeated press. Nothing to do, and nothing worth telling anyone off for.
+    return { state: current, eventType: "room_snapshot" };
   }
 
-  const players = clonePlayers(state.players);
-  players[seatId] = {
-    ...players[seatId],
-    ready: true,
-    lastSeenAt: now
-  };
-
-  const readyState = withStateUpdate(state, now, { players });
-  if (bothPlayersJoined(readyState) && allPlayersReady(readyState)) {
-    return {
-      state: startFocusedLevel(readyState, now),
-      eventType: "level_started"
-    };
+  const players = clonePlayers(current.players);
+  players[seatId] = { ...players[seatId], ready: true, lastSeenAt: now };
+  const next = withStateUpdate(current, now, { players });
+  const everyoneIn = bothPlayersJoined(next) && allPlayersReady(next);
+  if (!everyoneIn) {
+    return { state: next, eventType: "room_snapshot" };
   }
 
+  return current.phase === "paused"
+    ? { state: startFocus(next, now), eventType: "pause_state_changed", meta: { resumed: true } }
+    : { state: startFocus(next, now), eventType: "level_started" };
+}
+
+/** Hand off the table. Before the ring closes that stops the countdown; afterwards it's just letting go. */
+export function liftHand(state: RoomEngineState, seatId: SeatId, now: number): EngineUpdate {
+  const closing = state.transitionEndsAt !== null && now >= state.transitionEndsAt - LIFT_GRACE_MS;
+  const live = maybeAdvanceTimedPhase(state, now);
+  const waitingForHands = live.phase === "between_levels" || live.phase === "paused";
+  if (!waitingForHands && (live.phase !== "focus_transition" || closing)) {
+    return { state: live, eventType: "room_snapshot" };
+  }
+
+  const base = live.phase === "focus_transition" ? breakFocus(live) : live;
+  const players = clonePlayers(base.players);
+  players[seatId] = { ...players[seatId], ready: false, lastSeenAt: now };
   return {
-    state: readyState,
+    state: withStateUpdate(base, now, { players }),
     eventType: "room_snapshot"
   };
 }
@@ -456,9 +516,7 @@ function clearLevel(state: RoomEngineState, now: number): EngineUpdate {
   }
 
   const rewards = levelRewards(state.currentLevel);
-  return {
-    state: withStateUpdate(state, now, {
-      phase: "between_levels",
+  const cleared = withStateUpdate(state, now, {
       currentLevel: state.currentLevel + 1,
       lives: state.lives + (rewards.life ? 1 : 0),
       scans: state.scans + (rewards.scan ? 1 : 0),
@@ -469,11 +527,10 @@ function clearLevel(state: RoomEngineState, now: number): EngineUpdate {
         rewards,
         message: `Level ${state.currentLevel} cleared.`
       },
-      transitionEndsAt: null,
-      players: readyFlagsCleared(clonePlayers(state.players))
-    }),
-    eventType: "level_cleared"
-  };
+      transitionEndsAt: null
+    });
+  // The finished pile stays in the state so the client can show it before the new cards.
+  return { state: dealLevel(cleared), eventType: "level_cleared" };
 }
 
 function loseGame(state: RoomEngineState, now: number): EngineUpdate {
@@ -494,13 +551,27 @@ function loseGame(state: RoomEngineState, now: number): EngineUpdate {
   };
 }
 
-export function playLowestCard(state: RoomEngineState, seatId: SeatId, now: number): EngineUpdate {
+/**
+ * `expectedCard` is the card the player was looking at when they pressed. If it's
+ * already gone (a double tap, or it was thrown out a moment earlier) nothing is
+ * played, so a second tap can never play the next card by accident.
+ */
+export function playLowestCard(
+  state: RoomEngineState,
+  seatId: SeatId,
+  now: number,
+  expectedCard: number | null = null
+): EngineUpdate {
   const advancedState = maybeAdvanceTimedPhase(state, now);
+  const staleCard = expectedCard !== null && advancedState.players[seatId].hand[0] !== expectedCard;
+  if (staleCard || advancedState.phase === "paused") {
+    return { state: advancedState, eventType: "room_snapshot" };
+  }
   if (advancedState.phase !== "in_round") {
     throw new Error("Hang on, the round hasn't started yet.");
   }
   if (advancedState.pendingRequest !== null) {
-    throw new Error("Sort out the pause or star first.");
+    throw new Error("Answer the star first.");
   }
 
   const players = clonePlayers(advancedState.players);
@@ -577,7 +648,7 @@ export function playLowestCard(state: RoomEngineState, seatId: SeatId, now: numb
   }
 
   return {
-    state: nextState,
+    state: discardedCards.length > 0 ? pauseRound(nextState, "misplay", seatId) : nextState,
     eventType: discardedCards.length > 0 ? "misplay_resolved" : "card_played",
     meta: {
       card: playedValue,
@@ -595,47 +666,10 @@ export function requestPause(state: RoomEngineState, seatId: SeatId, now: number
     throw new Error("There's already a pause or star waiting.");
   }
   return {
-    state: withStateUpdate(advancedState, now, {
-      phase: "paused",
-      pendingRequest: {
-        kind: "pause",
-        requesterSeatId: seatId,
-        approvals: createApprovals(seatId)
-      }
-    }),
+    state: pauseRound(withStateUpdate(advancedState, now, { summary: null }), "asked", seatId),
     eventType: "pause_state_changed",
     meta: {
       resumed: false
-    }
-  };
-}
-
-export function resumeRound(state: RoomEngineState, seatId: SeatId, now: number): EngineUpdate {
-  if (state.phase !== "paused" || state.pendingRequest?.kind !== "pause") {
-    throw new Error("It's not paused.");
-  }
-  const approvals = {
-    ...state.pendingRequest.approvals,
-    [seatId]: true
-  };
-  const resumed = approvals.host && approvals.guest;
-  const nextState = withStateUpdate(state, now, {
-    pendingRequest: resumed
-      ? null
-      : {
-          kind: "pause",
-          requesterSeatId: state.pendingRequest.requesterSeatId,
-          approvals
-        },
-    phase: resumed ? "focus_transition" : state.phase,
-    transitionEndsAt: resumed ? now + FOCUS_TRANSITION_MS : state.transitionEndsAt,
-    summary: null
-  });
-  return {
-    state: nextState,
-    eventType: "pause_state_changed",
-    meta: {
-      resumed
     }
   };
 }
@@ -749,7 +783,7 @@ export function respondScan(
   }
 
   return {
-    state: nextState,
+    state: pauseRound(nextState, "star", advancedState.pendingRequest.requesterSeatId),
     eventType: "scan_state_changed",
     meta: {
       resolved: true,
@@ -799,13 +833,12 @@ export function requestRematch(state: RoomEngineState, seatId: SeatId, now: numb
     connected: state.players.guest.connected,
     lastSeenAt: state.players.guest.lastSeenAt
   };
-  resetState.phase = bothPlayersJoined(resetState) ? "between_levels" : "waiting";
   resetState.eventId = readyState.eventId + 1;
   resetState.lastActivityAt = now;
   resetState.expiresAt = now + ROOM_RESUME_TTL_MS;
 
   return {
-    state: resetState,
+    state: bothPlayersJoined(resetState) ? dealLevel(resetState) : resetState,
     eventType: "room_snapshot"
   };
 }

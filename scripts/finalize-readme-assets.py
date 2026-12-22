@@ -11,6 +11,7 @@ PNG_WIDTHS = {
     "readme-hero.png": 1400,
     "readme-how-to-play.png": 1400,
     "readme-room-ready.png": 1400,
+    "readme-hands.png": 1400,
     "readme-focus-overlay.png": 1400,
     "readme-live-round.png": 1400,
     "readme-level-clear.png": 1400,
@@ -22,12 +23,13 @@ GIF_MANIFEST = {
     "readme-room-flow.gif": {
         "frames": [
             "room-flow-01-ready.png",
+            "room-flow-01b-hand.png",
             "room-flow-02-focus.png",
             "room-flow-03-live-round.png",
             "room-flow-04-played.png",
             "room-flow-05-level-clear.png",
         ],
-        "durations": [1200, 1000, 1000, 1100, 1500],
+        "durations": [1200, 1100, 1100, 1000, 1100, 1700],
         "width": 1100,
     },
     "readme-misplay-flow.gif": {

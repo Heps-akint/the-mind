@@ -1,17 +1,22 @@
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
 import type { RoomState, SeatId } from "@shared/protocol";
+import { serverNow } from "@client/store";
 
 /*
  * Sound design for the room.
  *
- * The idea: the shared pile is a melody. Every card that lands plays a soft
+ * The idea: the shared pile is a melody. Every card played makes a soft
  * mallet note whose pitch comes from the card's value, quantised to a
  * pentatonic scale so any run of ascending cards sounds consonant. A clean
  * round climbs; a misplay breaks the line with a dissonant rub. Your own
  * cards sound close and dry, your partner's sound further away (more room,
  * softer attack, panned slightly), so you can tell who played without
  * looking. Clearing a level replays the melody you made together.
+ *
+ * Hands on the table have a sound too. Yours is a low held note and your
+ * partner's is the fifth above it, so on its own each sounds unfinished and
+ * together they make the chord that carries you into the round.
  *
  * Everything is synthesised with Web Audio, so there are no files to load and
  * nothing to fetch past the CSP.
@@ -29,7 +34,6 @@ export type CardSource = "self" | "partner";
 export type SoundEvent =
   | { kind: "arrive" }
   | { kind: "depart" }
-  | { kind: "deal"; count: number }
   | { kind: "focus" }
   | { kind: "card"; value: number; source: CardSource; resolution: RoomState["pile"][number]["resolution"] }
   | { kind: "misplay"; value: number }
@@ -37,10 +41,10 @@ export type SoundEvent =
   | { kind: "game_won"; melody: number[] }
   | { kind: "game_lost" }
   | { kind: "pause" }
-  | { kind: "resume" }
   | { kind: "request"; source: CardSource }
   | { kind: "declined" }
-  | { kind: "ready"; source: CardSource };
+  | { kind: "ready"; source: CardSource }
+  | { kind: "hand"; source: CardSource; down: boolean };
 
 /* ------------------------------------------------------------------ */
 /* Pure helpers (unit tested)                                          */
@@ -94,7 +98,7 @@ function otherSeat(seatId: SeatId): SeatId {
   return seatId === "host" ? "guest" : "host";
 }
 
-/** The notes of the level just finished, in the order they landed. */
+/** The notes of the level just finished, in the order they were played. */
 function levelMelody(snapshot: RoomState): number[] {
   return snapshot.pile.filter((card) => card.resolution === "played").map((card) => card.value);
 }
@@ -121,12 +125,24 @@ export function describeSoundEvents(previous: RoomState | null, next: RoomState 
   }
 
   if (next.phase === "focus_transition" && previous.phase !== "focus_transition") {
-    events.push({ kind: "deal", count: next.players[selfSeat].hand.length });
     events.push({ kind: "focus" });
   }
 
-  // Ready taps, so each player hears the other commit.
-  if (next.phase === previous.phase && (next.phase === "between_levels" || next.phase === "won" || next.phase === "lost")) {
+  // Hands going down on the table, or coming off it before the round starts.
+  const handsCanMove = (phase: RoomState["phase"]) => phase === "between_levels" || phase === "paused" || phase === "focus_transition";
+  // Hands come off once the ring has closed too, but that's just the round starting.
+  const ringHadClosed = previous.transitionEndsAt !== null && next.lastActivityAt >= previous.transitionEndsAt;
+  if (handsCanMove(previous.phase) && handsCanMove(next.phase) && !ringHadClosed) {
+    for (const seatId of [selfSeat, partnerSeat]) {
+      const down = next.players[seatId].ready;
+      if (down !== previous.players[seatId].ready) {
+        events.push({ down, kind: "hand", source: seatId === selfSeat ? "self" : "partner" });
+      }
+    }
+  }
+
+  // Taps on "Play again", so each player hears the other commit.
+  if (next.phase === previous.phase && (next.phase === "won" || next.phase === "lost")) {
     if (!previous.players[selfSeat].ready && next.players[selfSeat].ready) {
       events.push({ kind: "ready", source: "self" });
     }
@@ -164,18 +180,15 @@ export function describeSoundEvents(previous: RoomState | null, next: RoomState 
 
   const requestBefore = previous.pendingRequest;
   const requestAfter = next.pendingRequest;
-  if (!requestBefore && requestAfter) {
-    if (requestAfter.kind === "pause") {
+  if (requestAfter?.kind === "pause" && requestBefore?.kind !== "pause") {
+    // A mistake or a star already made its own sound.
+    if (requestAfter.cause === "asked" || requestAfter.cause === "dropped") {
       events.push({ kind: "pause" });
-    } else {
-      events.push({ kind: "request", source: requestAfter.requesterSeatId === selfSeat ? "self" : "partner" });
     }
-  } else if (requestBefore && !requestAfter) {
-    if (requestBefore.kind === "pause") {
-      events.push({ kind: "resume" });
-    } else if (!sameLevelPile) {
-      events.push({ kind: "declined" });
-    }
+  } else if (requestAfter?.kind === "scan" && !requestBefore) {
+    events.push({ kind: "request", source: requestAfter.requesterSeatId === selfSeat ? "self" : "partner" });
+  } else if (requestBefore?.kind === "scan" && !requestAfter && !sameLevelPile) {
+    events.push({ kind: "declined" });
   }
 
   return events;
@@ -243,6 +256,9 @@ export interface SoundEngine {
   tap: () => void;
   live: () => void;
   play: (events: SoundEvent[]) => void;
+  deal: (count: number) => void;
+  /** Holds a note for each hand on the table. */
+  setHands: (hands: { self: boolean; partner: boolean }) => void;
   setRoomTone: (active: boolean) => void;
   dispose: () => void;
 }
@@ -250,6 +266,8 @@ export interface SoundEngine {
 // Alerts sit above the card notes so a lost life or cleared level cuts through a call.
 const ALERT_GAIN = 1.5;
 const NOTE_SPACING_S = 0.075;
+/** Gap between dealt cards. The hand on screen deals to the same beat. */
+export const DEAL_SPACING_S = 0.07;
 
 function seededRandom(seed: number) {
   let state = seed >>> 0;
@@ -297,6 +315,7 @@ export function createSoundEngine(): SoundEngine {
   let noise: AudioBuffer | null = null;
   let warmWave: PeriodicWave | null = null;
   let toneWanted = false;
+  let handVoices: Record<CardSource, GainNode> | null = null;
 
   function ensureContext(): AudioContext | null {
     if (context) {
@@ -578,13 +597,6 @@ export function createSoundEngine(): SoundEngine {
         mallet(A4, at, { gain: 0.05, distance: 0.7 });
         mallet(D4, at + 0.16, { gain: 0.05, distance: 0.7 });
         return at + 0.3;
-      case "deal": {
-        const flicks = Math.min(Math.max(event.count, 1), 6);
-        for (let index = 0; index < flicks; index += 1) {
-          noiseBurst({ at: at + index * 0.055, duration: 0.045, frequency: 1500, gain: 0.07, q: 0.8, reverb: 0.05 });
-        }
-        return at + 0.12;
-      }
       case "focus":
         bowl(220, at + 0.08, 0.1);
         return at;
@@ -652,10 +664,6 @@ export function createSoundEngine(): SoundEngine {
         mallet(A4, at, { decay: 0.6, distance: 0.3, gain: 0.06 });
         mallet(329.63, at + 0.12, { decay: 0.9, distance: 0.3, gain: 0.06 });
         return at + 0.3;
-      case "resume":
-        mallet(329.63, at, { decay: 0.5, distance: 0.3, gain: 0.06 });
-        mallet(A4, at + 0.12, { decay: 0.9, distance: 0.3, gain: 0.06 });
-        return at + 0.3;
       case "request":
         if (event.source === "partner") {
           // You need to answer this one, so it asks for attention.
@@ -673,7 +681,42 @@ export function createSoundEngine(): SoundEngine {
       case "ready":
         tick(at, event.source);
         return at + 0.05;
+      case "hand":
+        // A palm on the table. Taking it off is just the lighter half of the same sound.
+        thock(at, { distance: event.source === "partner" ? 1 : 0, gain: event.down ? 0.1 : 0.035 });
+        return at + 0.03;
     }
+  }
+
+  /** Your note is D, theirs is the A above it. Each fades in when its hand goes down. */
+  function ensureHandVoices(): Record<CardSource, GainNode> | null {
+    if (handVoices || !context) {
+      return handVoices;
+    }
+    const ctx = context;
+    const voice = (frequency: number, pan: number) => {
+      const level = ctx.createGain();
+      const lowpass = ctx.createBiquadFilter();
+      level.gain.value = 0;
+      lowpass.type = "lowpass";
+      lowpass.frequency.value = 1100;
+      // Two slightly detuned copies, so a held note keeps moving.
+      for (const detune of [-5, 5]) {
+        const oscillator = ctx.createOscillator();
+        if (warmWave) {
+          oscillator.setPeriodicWave(warmWave);
+        }
+        oscillator.frequency.value = frequency;
+        oscillator.detune.value = detune;
+        oscillator.connect(lowpass);
+        oscillator.start();
+      }
+      lowpass.connect(level);
+      output(level, { pan, reverb: 0.5 });
+      return level;
+    };
+    handVoices = { partner: voice(440, 0.28), self: voice(293.66, -0.08) };
+    return handVoices;
   }
 
   function startRoomTone() {
@@ -751,7 +794,8 @@ export function createSoundEngine(): SoundEngine {
   return {
     unlock: async () => {
       const ctx = ensureContext();
-      if (ctx && ctx.state === "suspended") {
+      // Phones can also park audio as "interrupted" after a call or a lock screen.
+      if (ctx && ctx.state !== "running" && ctx.state !== "closed") {
         await ctx.resume();
       }
       if (toneWanted) {
@@ -784,6 +828,28 @@ export function createSoundEngine(): SoundEngine {
         at = playEvent(event, at);
       }
     },
+    deal: (count) => {
+      const ctx = ensureContext();
+      if (!ctx || !effectsOn() || ctx.state !== "running") {
+        return;
+      }
+      for (let index = 0; index < Math.min(Math.max(count, 1), 12); index += 1) {
+        noiseBurst({ at: ctx.currentTime + 0.01 + index * DEAL_SPACING_S, duration: 0.045, frequency: 1500, gain: 0.07, q: 0.8, reverb: 0.05 });
+      }
+    },
+    setHands: (hands) => {
+      const wanted = effectsOn() && (hands.self || hands.partner);
+      // Don't build the voices until someone actually puts a hand down.
+      const voices = wanted ? (ensureContext(), ensureHandVoices()) : handVoices;
+      if (!context || !voices) {
+        return;
+      }
+      const now = context.currentTime;
+      for (const source of ["self", "partner"] as const) {
+        const target = wanted && hands[source] ? 0.02 : 0;
+        voices[source].gain.setTargetAtTime(target, now, target > 0 ? 0.18 : 0.28);
+      }
+    },
     setRoomTone: (active) => {
       toneWanted = active;
       if (active) {
@@ -803,6 +869,7 @@ export function createSoundEngine(): SoundEngine {
       toneOutput = null;
       noise = null;
       warmWave = null;
+      handVoices = null;
     }
   };
 }
@@ -841,6 +908,26 @@ export function useTableSounds() {
   };
 }
 
+/** A short buzz on phones that support it (iPhones don't). Follows the sound setting. */
+function buzz(pattern: number | number[]): void {
+  // Browsers refuse, and complain in the console, until you've touched the page once.
+  const allowed = typeof navigator.vibrate === "function" && navigator.userActivation?.hasBeenActive;
+  if (allowed && useSoundSettings.getState().effects) {
+    navigator.vibrate(pattern);
+  }
+}
+
+/** You feel the other person's hand and cards, not your own: your own finger already told you. */
+function feelEvents(events: SoundEvent[]): void {
+  if (events.some((event) => event.kind === "misplay" || event.kind === "game_lost")) {
+    buzz([50, 60, 90]);
+  } else if (events.some((event) => (event.kind === "card" || event.kind === "ready") && event.source === "partner")) {
+    buzz(25);
+  } else if (events.some((event) => event.kind === "hand" && event.down && event.source === "partner")) {
+    buzz(15);
+  }
+}
+
 export function useRoomSounds(snapshot: RoomState | null) {
   const engineRef = useRef<SoundEngine | null>(null);
   const previousSnapshotRef = useRef<RoomState | null>(null);
@@ -857,11 +944,11 @@ export function useRoomSounds(snapshot: RoomState | null) {
     const unlock = () => {
       void engine.unlock();
     };
-    window.addEventListener("pointerdown", unlock, { passive: true });
-    window.addEventListener("keydown", unlock);
+    // A touch only counts as permission to make sound when it lifts, a mouse or key when it presses.
+    const gestures = ["pointerdown", "pointerup", "keydown"] as const;
+    gestures.forEach((gesture) => window.addEventListener(gesture, unlock, { passive: true }));
     return () => {
-      window.removeEventListener("pointerdown", unlock);
-      window.removeEventListener("keydown", unlock);
+      gestures.forEach((gesture) => window.removeEventListener(gesture, unlock));
       engine.dispose();
       engineRef.current = null;
     };
@@ -870,22 +957,35 @@ export function useRoomSounds(snapshot: RoomState | null) {
   useEffect(() => {
     const previous = previousSnapshotRef.current;
     previousSnapshotRef.current = snapshot;
-    engineRef.current?.play(describeSoundEvents(previous, snapshot));
+    const events = describeSoundEvents(previous, snapshot);
+    engineRef.current?.play(events);
+    feelEvents(events);
   }, [snapshot]);
 
-  // The "go" note lands exactly when the focus countdown ends.
+  // The "go" note sounds exactly when the focus countdown ends.
   const transitionEndsAt = snapshot?.phase === "focus_transition" ? snapshot.transitionEndsAt : null;
   useEffect(() => {
     if (transitionEndsAt === null) {
       return undefined;
     }
-    const delay = transitionEndsAt - Date.now();
+    const delay = transitionEndsAt - serverNow();
     if (delay < -500) {
       return undefined;
     }
-    const timer = window.setTimeout(() => engineRef.current?.live(), Math.max(0, delay));
+    const timer = window.setTimeout(() => {
+      engineRef.current?.live();
+      engineRef.current?.setHands({ partner: false, self: false });
+      buzz(20);
+    }, Math.max(0, delay));
     return () => window.clearTimeout(timer);
   }, [transitionEndsAt]);
+
+  const waitingForHands = snapshot?.phase === "between_levels" || snapshot?.phase === "paused" || snapshot?.phase === "focus_transition";
+  const selfDown = waitingForHands && Boolean(snapshot?.players[snapshot.viewerSeatId].ready);
+  const partnerDown = waitingForHands && Boolean(snapshot?.players[otherSeat(snapshot.viewerSeatId)].ready);
+  useEffect(() => {
+    engineRef.current?.setHands({ partner: partnerDown, self: selfDown });
+  }, [effectsSetting, partnerDown, selfDown]);
 
   const phase = snapshot?.phase ?? null;
   const toneActive = roomToneSetting && effectsSetting && (phase === "in_round" || phase === "focus_transition");
@@ -896,6 +996,9 @@ export function useRoomSounds(snapshot: RoomState | null) {
   return {
     playCardTap: () => {
       engineRef.current?.tap();
+    },
+    playDeal: (count: number) => {
+      engineRef.current?.deal(count);
     }
   };
 }

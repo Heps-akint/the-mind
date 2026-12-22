@@ -242,7 +242,7 @@ input:focus-visible {
   height: 0.7rem;
   border-radius: 50%;
   transform: translate(-50%, -50%);
-  animation: dot-land 360ms var(--ease) both;
+  animation: dot-down 360ms var(--ease) both;
 }
 
 .line-dot-self {
@@ -279,7 +279,7 @@ input:focus-visible {
   color: rgba(140, 199, 234, 0.6);
 }
 
-@keyframes dot-land {
+@keyframes dot-down {
   from {
     opacity: 0;
     transform: translate(-50%, -50%) scale(2.2);
@@ -412,8 +412,9 @@ input:focus-visible {
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   padding: max(0.5rem, env(safe-area-inset-top)) clamp(0.75rem, 2.5vw, 2rem) max(0.5rem, env(safe-area-inset-bottom));
+  overflow: hidden;
   background:
-    radial-gradient(ellipse 70% 55% at 50% 52%, var(--table-lift) 0%, var(--table) 42%, transparent 80%),
+    radial-gradient(ellipse 70% 55% at 50% 52%, var(--table) 0%, transparent 80%),
     var(--bg);
 }
 
@@ -701,6 +702,127 @@ input:focus-visible {
   }
 }
 
+/* The light over the table. Amber comes up from your side, blue from theirs. */
+
+.room-screen,
+.title-screen {
+  position: relative;
+  isolation: isolate;
+}
+
+.table-light {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.light {
+  position: absolute;
+  left: 50%;
+  width: max(130vh, 110vw);
+  height: 110vh;
+  border-radius: 50%;
+  mix-blend-mode: screen;
+  opacity: 0;
+  transition: opacity 900ms var(--ease), transform 1400ms var(--ease);
+}
+
+.light-partner {
+  bottom: 62%;
+  background: radial-gradient(closest-side, rgba(140, 199, 234, 0.5), rgba(140, 199, 234, 0.28) 30%, rgba(140, 199, 234, 0.09) 65%, transparent);
+  transform: translateX(-50%);
+}
+
+.light-self {
+  top: 68%;
+  background: radial-gradient(closest-side, rgba(244, 181, 71, 0.42), rgba(244, 181, 71, 0.28) 30%, rgba(244, 181, 71, 0.09) 65%, transparent);
+  transform: translateX(-50%);
+}
+
+.light-here {
+  opacity: 0.42;
+}
+
+/* On the title table it's just you, so your side's a bit warmer. */
+.title-screen .light-here {
+  opacity: 0.75;
+}
+
+.light-down {
+  opacity: 0.95;
+}
+
+.table-light-meeting .light {
+  opacity: 0.9;
+}
+
+.table-light-meeting .light-partner {
+  transform: translate(-50%, 24%);
+}
+
+.table-light-meeting .light-self {
+  transform: translate(-50%, -24%);
+}
+
+/* Once you're playing, everything but the cards steps back. */
+.table-light-live .light-here {
+  opacity: 0.26;
+}
+
+/* A card played sends a little light across from whoever played it. */
+.play-light {
+  position: absolute;
+  left: 50%;
+  z-index: -1;
+  width: max(90vh, 80vw);
+  height: 70vh;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.play-light-self {
+  bottom: -30vh;
+  background: radial-gradient(closest-side, rgba(244, 181, 71, 0.42), rgba(244, 181, 71, 0.2) 35%, rgba(244, 181, 71, 0.05) 70%, transparent);
+  animation: play-light-up 1000ms var(--ease);
+}
+
+.play-light-partner {
+  top: -30vh;
+  background: radial-gradient(closest-side, rgba(140, 199, 234, 0.48), rgba(140, 199, 234, 0.22) 35%, rgba(140, 199, 234, 0.05) 70%, transparent);
+  animation: play-light-down 1000ms var(--ease);
+}
+
+@keyframes play-light-up {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 15%);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -45%);
+  }
+}
+
+@keyframes play-light-down {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -15%);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, 45%);
+  }
+}
+
 /* Board */
 
 .game-board {
@@ -716,9 +838,32 @@ input:focus-visible {
 
 .room-focusing .room-bar,
 .room-focusing .partner-lane,
-.room-focusing .number-line,
-.room-focusing .table-actions {
+.room-focusing .number-line {
   opacity: 0.3;
+}
+
+.room-live .room-bar,
+.room-live .table-actions {
+  opacity: 0.62;
+}
+
+.room-live .room-bar:is(:hover, :focus-within),
+.room-live .table-actions:is(:hover, :focus-within) {
+  opacity: 1;
+}
+
+/* No cards out yet, so the invite gets their space. */
+.room-waiting .hand-zone,
+.room-waiting .table-actions {
+  display: none;
+}
+
+.room-waiting .game-board {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.table-actions.table-actions-idle {
+  visibility: hidden;
 }
 
 .partner-lane,
@@ -729,9 +874,9 @@ input:focus-visible {
 
 .partner-lane {
   min-height: 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 1rem;
   padding: 0.6rem 0.25rem;
 }
@@ -769,24 +914,23 @@ input:focus-visible {
 }
 
 .partner-id span,
-.partner-hand > span {
+.partner-count {
   color: var(--muted);
   font-size: var(--text-sm);
-  white-space: nowrap;
 }
 
-.partner-hand {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
+.partner-count {
+  justify-self: end;
+  text-align: right;
 }
 
 .partner-backs {
+  min-height: 3.5rem;
   display: flex;
 }
 
 .partner-backs i {
-  width: 1.9rem;
+  width: 2.5rem;
   aspect-ratio: 0.72;
   display: block;
   border: 1px solid rgba(140, 199, 234, 0.45);
@@ -799,7 +943,7 @@ input:focus-visible {
 }
 
 .partner-backs i + i {
-  margin-left: -0.9rem;
+  margin-left: -1.35rem;
 }
 
 .reconnect-strip {
@@ -818,6 +962,18 @@ input:focus-visible {
   padding: 0.75rem 0.75rem 0.75rem 1rem;
   box-shadow: 0 16px 36px rgba(4, 10, 18, 0.5);
   transform: translateX(-50%);
+}
+
+/* Most drops fix themselves in under a second, so don't flash this up for those. */
+.reconnect-strip-late {
+  animation: strip-in 200ms var(--ease) 900ms both;
+}
+
+@keyframes strip-in {
+  from {
+    opacity: 0;
+    visibility: hidden;
+  }
 }
 
 .reconnect-strip > div {
@@ -840,9 +996,11 @@ input:focus-visible {
 
 .table-center {
   position: relative;
+  /* Cards fly in from both hands, so they pass over everything else on the table. */
+  z-index: 6;
   min-height: 0;
   display: grid;
-  overflow: hidden;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   padding: 0.25rem 0;
 }
 
@@ -870,8 +1028,25 @@ input:focus-visible {
   display: grid;
 }
 
-.pile-card {
+.pile-place {
   grid-area: 1 / 1;
+  display: grid;
+}
+
+.pile-slot {
+  display: grid;
+}
+
+/* Smaller when several go down at once, so all of them fit. */
+.pile-spread .pile-stack {
+  height: calc(var(--pile-card-h) * 0.72);
+}
+
+.pile-spread .pile-card {
+  font-size: calc(var(--pile-card-h) * 0.3);
+}
+
+.pile-card {
   display: grid;
   place-items: center;
   border-radius: var(--radius-card);
@@ -898,29 +1073,16 @@ input:focus-visible {
   --edge: var(--partner);
 }
 
-.pile-card-misplay {
-  color: var(--danger);
-}
-
-.pile-card-misplay.pile-card-top {
-  --edge: var(--danger);
-}
-
 .pile-card-top.pile-card-too-early {
   --edge: var(--danger);
 }
 
-.pile-card-star {
-  color: #6b7785;
-}
-
-.pile-card-star.pile-card-top {
-  --edge: var(--muted);
-}
-
 .pile-caption {
+  position: relative;
+  /* Above the shadow the top card throws. */
+  z-index: 11;
   margin: 0;
-  font-size: var(--text-sm);
+  text-align: center;
   font-weight: 600;
   animation: caption-in 260ms var(--ease) both;
 }
@@ -931,6 +1093,12 @@ input:focus-visible {
 
 .pile-caption-partner {
   color: var(--partner);
+}
+
+.pile-caption-done.pile-caption {
+  color: var(--you);
+  font-size: var(--text-heading);
+  font-weight: 700;
 }
 
 .pile-caption-danger {
@@ -971,9 +1139,16 @@ input:focus-visible {
   display: grid;
   justify-items: center;
   gap: 0.75rem;
+  max-height: 100%;
   overflow: auto;
   padding: 0.5rem;
   text-align: center;
+}
+
+/* The glow round the circles needs to spill past the panel. */
+.state-message.state-message-hands,
+.state-message:has(> .discs) {
+  overflow: visible;
 }
 
 .state-message h2 {
@@ -993,124 +1168,211 @@ input:focus-visible {
   line-height: 1.5;
 }
 
-.state-message > .state-kicker {
-  color: var(--you);
-  font-weight: 650;
-}
-
 .state-message .name-editor {
   width: min(18rem, 100%);
   margin-top: 0.5rem;
-}
-
-.reward-row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.5rem;
-}
-
-.reward {
-  border-radius: 999px;
-  background: var(--raise);
-  padding: 0.4rem 0.8rem;
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.reward-life {
-  color: var(--danger);
-}
-
-.readiness {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.4rem 1.25rem;
-  margin: 0.25rem 0 0.25rem;
-  padding: 0;
-  list-style: none;
-  color: var(--muted);
-  font-size: var(--text-sm);
-}
-
-.readiness li {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-}
-
-.readiness i {
-  width: 0.6rem;
-  height: 0.6rem;
-  border: 2px solid var(--rule);
-  border-radius: 50%;
-  transition: background-color 200ms var(--ease), border-color 200ms var(--ease);
-}
-
-.readiness-self.is-ready {
-  color: var(--you);
-}
-
-.readiness-self.is-ready i {
-  border-color: var(--you);
-  background: var(--you);
-}
-
-.readiness-partner.is-ready {
-  color: var(--partner);
-}
-
-.readiness-partner.is-ready i {
-  border-color: var(--partner);
-  background: var(--partner);
 }
 
 .state-message .ui-button-primary {
   min-width: 11rem;
 }
 
-.focus-ring {
-  position: relative;
-  width: clamp(6.5rem, min(16vw, 24vh), 11rem);
-  aspect-ratio: 1;
-  display: grid;
-  place-items: center;
+/* Hands on the table: one circle each, sliding together while you both hold. */
+
+.state-message-hands {
+  --disc: clamp(5.25rem, 16vh, 9.5rem);
+  height: 100%;
+  /* Equal space above and below, so the circles never move under your finger when the words change. */
+  grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 0;
+  padding-block: 0;
 }
 
-.focus-ring svg {
+.hands-heading {
+  align-self: end;
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+}
+
+.hands-heading p {
+  max-width: 34rem;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.45;
+  text-wrap: balance;
+}
+
+.hands-heading .state-kicker {
+  color: var(--you);
+  font-weight: 650;
+}
+
+.hands-heading .hands-quiet,
+.hands-footer .hands-quiet {
+  display: none;
+}
+
+.hands-footer {
+  align-self: start;
+  width: 100%;
+  display: grid;
+  justify-items: center;
+}
+
+.hand-spot {
+  position: relative;
+  display: grid;
+  /* Room for the closing ring, which is a little wider than the circles. */
+  margin-block: calc(var(--disc) * 0.2);
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  padding: 0;
+  /* Holding a finger down shouldn't scroll, select or open a menu. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.hand-spot:focus-visible {
+  outline-offset: 8px;
+}
+
+.discs {
+  position: relative;
+  width: calc(var(--disc) * 1.72);
+  height: var(--disc);
+  display: block;
+}
+
+.disc {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: calc(50% - var(--disc) / 2);
+  width: var(--disc);
+  height: var(--disc);
+  border: 2px solid var(--disc-color);
+  border-radius: 50%;
+  mix-blend-mode: screen;
+  transition: transform 520ms var(--ease), background-color 220ms var(--ease), box-shadow 220ms var(--ease), opacity 220ms var(--ease);
+}
+
+.disc-partner {
+  --disc-color: var(--partner);
+  opacity: 0.5;
+  transform: translateX(-36%);
+}
+
+.disc-self {
+  --disc-color: var(--you);
+  transform: translateX(36%);
+}
+
+.discs-partner .disc-partner {
+  background: rgba(140, 199, 234, 0.72);
+  box-shadow: 0 0 44px rgba(140, 199, 234, 0.45);
+  opacity: 1;
+}
+
+.discs-self .disc-self {
+  background: rgba(244, 181, 71, 0.78);
+  box-shadow: 0 0 44px rgba(244, 181, 71, 0.45);
+}
+
+.discs-together .disc {
+  transform: none;
+  transition-duration: 1800ms;
+}
+
+.hand-spot:hover .disc-self {
+  box-shadow: 0 0 32px rgba(244, 181, 71, 0.35);
+}
+
+.hand-spot-label {
+  position: absolute;
+  left: 50%;
+  width: calc(var(--disc) * 0.7);
+  color: var(--you);
+  font-weight: 700;
+  line-height: 1.15;
+  pointer-events: none;
+  text-align: center;
+  /* Sits in the part of your circle that theirs doesn't cross. */
+  transform: translateX(22%);
+}
+
+.closing-ring {
+  position: absolute;
+  width: calc(var(--disc) * 1.28);
+  height: calc(var(--disc) * 1.28);
+  overflow: visible;
+  pointer-events: none;
   transform: rotate(-90deg);
 }
 
-.focus-ring circle {
+.closing-ring circle {
   fill: none;
-  stroke-width: 3;
-}
-
-.focus-ring-track {
-  stroke: var(--rule);
-}
-
-.focus-ring-fill {
-  stroke: var(--you);
+  stroke: var(--text);
   stroke-dasharray: 1;
-  stroke-dashoffset: calc(1 - var(--focus-progress, 1));
   stroke-linecap: round;
-  transition: stroke-dashoffset 220ms linear;
-  filter: drop-shadow(0 0 6px rgba(244, 181, 71, 0.6));
+  stroke-width: 2.5;
+  animation: ring-close linear both;
 }
 
-.focus-ring strong {
-  font-size: clamp(3rem, min(8vw, 12vh), 5.5rem);
-  font-weight: 700;
-  font-stretch: 75%;
-  line-height: 1;
+@keyframes ring-close {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 
-.state-message-focus h2 {
-  font-size: clamp(1.9rem, min(5vw, 7vh), 3.25rem);
+.state-message .hands-status {
+  min-height: 1.5em;
+  margin: 0;
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.state-message .hands-recap {
+  margin: 0.35rem 0 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-wrap: balance;
+}
+
+.keyboard-only {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .keyboard-only {
+    display: inline;
+  }
+}
+
+.state-message > .discs {
+  --disc: clamp(5.25rem, 17vh, 9.5rem);
+  margin-bottom: 0.5rem;
+}
+
+.invite-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.25rem 0.75rem;
+}
+
+.invite-link {
+  width: 100%;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: rgba(15, 29, 43, 0.6);
+  padding: 0.6rem 0.75rem;
 }
 
 /* Requests */
@@ -1120,19 +1382,15 @@ input:focus-visible {
   right: 0;
   bottom: 0.25rem;
   left: 0;
-  z-index: 12;
+  z-index: 20;
   width: min(26rem, calc(100% - 0.5rem));
   margin-inline: auto;
-  border: 1px solid var(--rule);
+  border: 1px solid rgba(140, 199, 234, 0.5);
   border-radius: 18px;
   background: var(--raise);
   padding: 1rem 1.1rem;
   text-align: center;
   box-shadow: 0 24px 48px rgba(4, 10, 18, 0.55);
-}
-
-.request-sheet-star {
-  border-color: rgba(140, 199, 234, 0.5);
 }
 
 .request-sheet h3 {
@@ -1192,6 +1450,7 @@ input:focus-visible {
   border: 0;
   border-radius: var(--radius-card);
   background: var(--card);
+  padding: 0;
   color: var(--card-ink);
   box-shadow: 0 12px 26px rgba(4, 10, 18, 0.45), 0 1px 0 rgba(255, 255, 255, 0.7) inset;
 }
@@ -1227,15 +1486,6 @@ input:focus-visible {
   box-shadow: 0 0 0 3px var(--you), 0 16px 36px rgba(4, 10, 18, 0.5), 0 0 36px rgba(244, 181, 71, 0.28);
 }
 
-.card-corner-value {
-  position: absolute;
-  top: 0.55rem;
-  left: 0.6rem;
-  font-size: 1.05rem !important;
-  font-stretch: 85% !important;
-  letter-spacing: 0 !important;
-}
-
 .empty-hand {
   margin: auto;
   color: var(--muted);
@@ -1269,8 +1519,9 @@ input:focus-visible {
   height: 100svh;
   overflow: hidden;
   padding: max(0.5rem, env(safe-area-inset-top)) clamp(0.75rem, 2.5vw, 2rem) max(0.5rem, env(safe-area-inset-bottom));
+  overflow: hidden;
   background:
-    radial-gradient(ellipse 70% 55% at 50% 52%, var(--table-lift) 0%, var(--table) 42%, transparent 80%),
+    radial-gradient(ellipse 70% 55% at 50% 52%, var(--table) 0%, transparent 80%),
     var(--bg);
 }
 
@@ -1296,7 +1547,7 @@ input:focus-visible {
   box-shadow: none;
 }
 
-.partner-backs-ghost i + i {
+.partner-backs.partner-backs-ghost i + i {
   margin-left: 0.35rem;
 }
 
@@ -1333,6 +1584,10 @@ input:focus-visible {
   filter: drop-shadow(0 0.035em 0 rgba(4, 10, 18, 0.45));
 }
 
+.title-resume {
+  margin-block: -0.4rem;
+}
+
 .title-pitch {
   max-width: 31rem;
   margin: 0;
@@ -1352,7 +1607,7 @@ input:focus-visible {
 /* The line shows a clean round: the dots go down in order, then light up once. */
 .title-line .line-dot {
   animation:
-    dot-land 360ms var(--ease) both,
+    dot-down 360ms var(--ease) both,
     dot-sing 900ms var(--ease) both;
   animation-delay:
     calc(650ms + var(--order, 0) * 150ms),
@@ -1649,10 +1904,6 @@ input:focus-visible {
     display: none;
   }
 
-  .room-bar-invite {
-    display: none;
-  }
-
   .level-track {
     display: none;
   }
@@ -1702,12 +1953,20 @@ input:focus-visible {
     font-size: var(--text-body);
   }
 
+  .partner-lane {
+    gap: 0.5rem;
+  }
+
+  .partner-backs {
+    min-height: 2.8rem;
+  }
+
   .partner-backs i {
-    width: 1.5rem;
+    width: 2rem;
   }
 
   .partner-backs i + i {
-    margin-left: -0.8rem;
+    margin-left: -1.3rem;
   }
 
   .line-scale {
@@ -1726,13 +1985,48 @@ input:focus-visible {
 
 @media (max-width: 360px) {
   /* Not enough room for the seat's explanation next to its name. */
-  .seat-empty .partner-id span {
+  .seat-empty .partner-count {
+    visibility: hidden;
+  }
+}
+
+/* Short windows (most laptops with a browser bar): stack tightly instead of balancing round the circles. */
+@media (max-height: 800px) {
+  .state-message-hands {
+    --disc: clamp(4.25rem, 13.5vh, 6.5rem);
+    height: auto;
+    grid-template-rows: auto auto auto;
+  }
+
+  .state-message-hands h2 {
+    font-size: clamp(1.9rem, 6vh, 2.9rem);
+  }
+
+  .hands-heading {
+    gap: 0.25rem;
+  }
+
+  .hand-spot {
+    margin-block: calc(var(--disc) * 0.17) calc(var(--disc) * 0.15);
+  }
+
+  .hands-heading .hands-quiet,
+  .hands-footer .hands-quiet {
+    display: block;
+    visibility: hidden;
+  }
+}
+
+/* The recap and the name box are the first things to go when there's no room. */
+@media (max-height: 720px) {
+  .state-message .hands-recap,
+  .hands-footer .name-editor {
     display: none;
   }
 }
 
 @media (max-height: 640px) {
-  .game-board {
+  .room-screen:not(.room-waiting) .game-board {
     grid-template-rows: auto minmax(0, 1fr) auto clamp(6.5rem, 25vh, 10rem) auto;
   }
 
@@ -1757,17 +2051,31 @@ input:focus-visible {
     line-height: 1.35;
   }
 
-  .state-message .name-editor,
-  .state-message-focus > p {
-    display: none;
+  .state-message-hands,
+  .state-message > .discs {
+    --disc: 4.25rem;
   }
 
-  .focus-ring {
-    width: clamp(4.5rem, 16vh, 7rem);
+  .state-message h2 {
+    font-size: 1.9rem;
   }
 
-  .focus-ring strong {
-    font-size: clamp(2.2rem, 8vh, 3.5rem);
+  .hands-heading {
+    gap: 0.15rem;
+  }
+
+  .hands-heading p,
+  .hands-status {
+    font-size: var(--text-sm);
+    line-height: 1.35;
+  }
+
+  .partner-backs {
+    min-height: 2.4rem;
+  }
+
+  .partner-backs i {
+    width: 1.7rem;
   }
 
   .request-sheet {
@@ -1803,6 +2111,90 @@ input:focus-visible {
   .title-pitch {
     font-size: var(--text-sm);
     line-height: 1.4;
+  }
+}
+
+/* A phone on its side: hardly any height, plenty of width, so the words go either side of the circles. */
+@media (max-height: 480px) and (orientation: landscape) {
+  .state-message-hands {
+    --disc: 3.9rem;
+    width: min(48rem, 100%);
+    grid-template: auto / minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 1.25rem;
+    padding-block: 0;
+  }
+
+  .hands-heading {
+    align-self: center;
+    justify-items: end;
+    text-align: right;
+  }
+
+  .hands-footer {
+    align-self: center;
+    justify-items: start;
+    text-align: left;
+  }
+
+  .state-message-hands h2 {
+    font-size: 1.6rem;
+  }
+
+  .hand-spot {
+    margin-block: 0;
+  }
+
+  .hands-heading .hands-quiet {
+    display: none;
+  }
+
+  .partner-lane {
+    padding-block: 0;
+  }
+
+  .title-screen {
+    --menu-card-h: 6.75rem;
+  }
+
+  .title-lockup {
+    width: auto;
+    grid-template-columns: auto minmax(0, 22rem);
+    align-items: center;
+    justify-items: start;
+    gap: 0.2rem 1.5rem;
+    text-align: left;
+  }
+
+  .title-logo {
+    font-size: 3.4rem;
+  }
+
+  .title-lockup:has(.title-resume, .inline-error) .title-logo {
+    grid-row: 1 / span 2;
+  }
+
+  .partner-backs-ghost {
+    visibility: hidden;
+  }
+
+  .title-lockup > :not(.title-logo) {
+    grid-column: 2;
+  }
+
+  .title-resume {
+    margin-block: 0;
+    min-height: 0;
+    padding: 0.15rem 0;
+  }
+
+  .menu-hand {
+    padding-top: 0.5rem;
+  }
+
+  /* No room for a card and its caption between the partner's cards and the line. */
+  .title-played .menu-card {
+    display: none;
   }
 }
 

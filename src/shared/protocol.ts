@@ -53,10 +53,15 @@ const approvalsSchema = z.object({
   guest: z.boolean()
 });
 
+// Why the round stopped. "dropped" means the requester lost their connection.
+export const pauseCauseSchema = z.enum(["asked", "misplay", "star", "dropped"]);
+export type PauseCause = z.infer<typeof pauseCauseSchema>;
+
 const pauseRequestSchema = z.object({
   kind: z.literal("pause"),
   requesterSeatId: seatIdSchema,
-  approvals: approvalsSchema
+  // Rooms saved before causes existed don't have one.
+  cause: pauseCauseSchema.default("asked")
 });
 
 const scanRequestSchema = z.object({
@@ -208,16 +213,17 @@ export const clientEventSchema = z.discriminatedUnion("type", [
     displayName: z.string().trim().min(1).max(MAX_PLAYER_NAME_LENGTH)
   }),
   z.object({
-    type: z.literal("ready_for_level")
+    type: z.literal("hand_down")
   }),
   z.object({
-    type: z.literal("play_lowest_card")
+    type: z.literal("hand_up")
+  }),
+  z.object({
+    type: z.literal("play_lowest_card"),
+    card: cardValueSchema
   }),
   z.object({
     type: z.literal("request_pause")
-  }),
-  z.object({
-    type: z.literal("resume_round")
   }),
   z.object({
     type: z.literal("request_scan")

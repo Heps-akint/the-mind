@@ -46,7 +46,7 @@ const cues = [
   ]],
   ["06-game-won", 6, [{ kind: "game_won", melody: [4, 15, 22, 38, 51, 64, 77, 90, 97] }]],
   ["07-game-lost", 5, [{ kind: "game_lost" }]],
-  ["08-deal-and-focus", 4, [{ kind: "deal", count: 3 }, { kind: "focus" }]],
+  ["08-both-hands-and-focus", 4, "hands"],
   ["09-round-live", 2.5, "live"],
   ["10-partner-arrives", 2, [{ kind: "arrive" }]],
   ["11-partner-leaves", 2, [{ kind: "depart" }]],
@@ -55,9 +55,11 @@ const cues = [
     { kind: "card", resolution: "scan_discard", source: "self", value: 30 },
     { kind: "card", resolution: "scan_discard", source: "partner", value: 44 }
   ]],
-  ["14-pause-then-resume", 3, [{ kind: "pause" }, { kind: "resume" }]],
+  ["14-pause", 2, [{ kind: "pause" }]],
   ["15-ready-taps", 1.5, [{ kind: "ready", source: "self" }, { kind: "ready", source: "partner" }]],
-  ["16-room-tone", 8, "tone"]
+  ["16-room-tone", 8, "tone"],
+  ["17-partner-hand-down", 2, [{ down: true, kind: "hand", source: "partner" }]],
+  ["18-deal-five", 1.5, "deal"]
 ];
 
 const browser = await chromium.launch();
@@ -80,6 +82,11 @@ for (const [name, seconds, events] of cues) {
     await engine.unlock();
     if (events === "live") {
       engine.live();
+    } else if (events === "deal") {
+      engine.deal(5);
+    } else if (events === "hands") {
+      engine.play([{ kind: "focus" }, { down: true, kind: "hand", source: "self" }]);
+      engine.setHands({ partner: true, self: true });
     } else if (events === "tone") {
       engine.setRoomTone(true);
     } else {

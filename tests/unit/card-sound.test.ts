@@ -5,7 +5,7 @@ import {
   createRoomEngineState,
   maybeAdvanceTimedPhase,
   playLowestCard,
-  readyForLevel,
+  placeHand,
   type DebugRoomPreset,
   type RoomEngineState
 } from "@shared/game-core";
@@ -29,10 +29,15 @@ function makeLiveState(level: number, debugPreset: DebugRoomPreset): RoomEngineS
   state = {
     ...state,
     currentLevel: level,
-    phase: "between_levels"
+    phase: "between_levels",
+    // Level 1 was dealt when they sat down. Clear it so this level gets dealt instead.
+    players: {
+      guest: { ...state.players.guest, hand: [] },
+      host: { ...state.players.host, hand: [] }
+    }
   };
-  state = readyForLevel(state, "host", 30).state;
-  state = readyForLevel(state, "guest", 40).state;
+  state = placeHand(state, "host", 30).state;
+  state = placeHand(state, "guest", 40).state;
   return maybeAdvanceTimedPhase(state, (state.transitionEndsAt ?? 40) + 1);
 }
 
@@ -137,7 +142,7 @@ describe("room sound events", () => {
     expect(clearEvents).toContainEqual({ kind: "level_clear", melody: [10, 90] });
   });
 
-  it("breaks the line after the cards land when a misplay costs a life", () => {
+  it("breaks the line after the cards are played when a misplay costs a life", () => {
     const before = makeLiveState(2, {
       deals: {
         2: {
@@ -151,5 +156,20 @@ describe("room sound events", () => {
 
     expect(events.map((event) => event.kind)).toEqual(["card", "card", "misplay"]);
     expect(events[events.length - 1]).toEqual({ kind: "misplay", value: 40 });
+  });
+
+  it("sounds each hand going down, then the bowl when both are", () => {
+    let state = createRoomEngineState({ roomId: "room-a", seed: 1, now: 1 });
+    state = bootstrapSeat(bootstrapSeat(state, "host", 10), "guest", 20);
+    const guestDown = placeHand(state, "guest", 30).state;
+    const bothDown = placeHand(guestDown, "host", 40).state;
+
+    expect(describeSoundEvents(toHostView(state), toHostView(guestDown))).toEqual([
+      { down: true, kind: "hand", source: "partner" }
+    ]);
+    expect(describeSoundEvents(toHostView(guestDown), toHostView(bothDown))).toEqual([
+      { kind: "focus" },
+      { down: true, kind: "hand", source: "self" }
+    ]);
   });
 });

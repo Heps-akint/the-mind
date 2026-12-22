@@ -1,23 +1,24 @@
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
-import { startTransition, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode, Ref, RefObject } from "react";
 import {
-  bootstrapResponseSchema,
-  clientEventSchema,
   createRoomResponseSchema,
-  FOCUS_TRANSITION_MS,
   MAX_LEVEL,
   roomIdSchema,
-  serverEventSchema,
   STARTING_LIVES,
   STARTING_SCANS,
   type ClientEvent,
+  type ResolvedCard,
   type RoomState,
   type SeatId
 } from "@shared/protocol";
-import { useRoomStore } from "@client/store";
-import { useRoomSounds, useSoundSettings, useTableSounds } from "@client/card-sound";
-import { APP_VERSION, PROTOCOL_VERSION } from "@shared/version";
+import { serverNow, useRoomStore } from "@client/store";
+import { DEAL_SPACING_S, useRoomSounds, useSoundSettings, useTableSounds } from "@client/card-sound";
+import { HandDiscs, HandSpot, TableLight } from "@client/hands";
+import { readLastRoom, readName, rememberLastRoom, rememberName, type RunRecord } from "@client/memory";
+import { describeClosestCall, describeMistake, describeStar, sentenceStart, type TableNames } from "@client/recap";
+import { useRoomSession, useStayAwake } from "@client/room-session";
+import { APP_VERSION } from "@shared/version";
 
 type RouteState =
   | { kind: "landing" }
@@ -40,10 +41,15 @@ function roomTokenStorageKey(roomId: string): string {
 
 function readStoredRoomToken(roomId: string): string | null {
   try {
-    return window.sessionStorage.getItem(roomTokenStorageKey(roomId));
+    const token = window.sessionStorage.getItem(roomTokenStorageKey(roomId));
+    if (token) {
+      return token;
+    }
   } catch {
-    return null;
+    // Fall through to the last game this device was in.
   }
+  const lastRoom = readLastRoom();
+  return lastRoom?.roomId === roomId ? lastRoom.token : null;
 }
 
 function persistRoomToken(roomId: string, token: string): void {
@@ -51,14 +57,6 @@ function persistRoomToken(roomId: string, token: string): void {
     window.sessionStorage.setItem(roomTokenStorageKey(roomId), token);
   } catch {
     // Private browsing can block storage. The live URL still carries the token.
-  }
-}
-
-function clearStoredRoomToken(roomId: string): void {
-  try {
-    window.sessionStorage.removeItem(roomTokenStorageKey(roomId));
-  } catch {
-    // Nothing else to clear.
   }
 }
 
@@ -110,10 +108,6 @@ function cardTilt(value: number): number {
 
 function buttonClass(kind: "primary" | "secondary" | "text" | "ink"): string {
   return classes("ui-button", `ui-button-${kind}`);
-}
-
-function describePresence(player: Player): string {
-  return player.connected ? "Here" : "Away";
 }
 
 function isRoundLive(snapshot: RoomState, nowMs: number): boolean {
@@ -168,17 +162,11 @@ function useHandFanLayout(measureRef: RefObject<HTMLDivElement | null>, cardCoun
   const cardHeight = Math.round(cardWidth * 1.4);
   const totalWidth = cardCount === 0 ? 0 : cardWidth + step * overlapCount;
   const valueFontSize = clampNumber(Math.round(cardWidth * 0.56), cardWidth < 62 ? 26 : 32, 76);
-  const useCornerValue = step < cardWidth * 0.72;
+  // Each card sits under the one before it, so only its right-hand strip shows. Keep the number inside that.
+  const coveredWidth = cardCount <= 1 ? 0 : Math.max(0, cardWidth - step);
+  const coveredFontSize = Math.min(valueFontSize, Math.round((cardWidth - coveredWidth) * 0.72));
 
-  return { cardHeight, cardWidth, step, totalWidth, useCornerValue, valueFontSize };
-}
-
-async function readJsonOrThrow(response: Response): Promise<unknown> {
-  const text = await response.text();
-  if (!text.trim()) {
-    throw new Error("Empty response.");
-  }
-  return JSON.parse(text);
+  return { cardHeight, cardWidth, coveredFontSize, coveredWidth, step, totalWidth, valueFontSize };
 }
 
 export function App() {
@@ -199,15 +187,11 @@ export function App() {
       return;
     }
     persistRoomToken(route.roomId, route.token);
+    rememberLastRoom({ roomId: route.roomId, token: route.token });
     if (window.location.hash) {
       window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}`);
     }
   }, [route]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => useRoomStore.getState().tickRealClock(), 200);
-    return () => window.clearInterval(timer);
-  }, []);
 
   return (
     // "user" turns movement off (fades stay) for anyone who's asked their system for less motion.
@@ -251,6 +235,7 @@ function LandingScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [lastRoom] = useState(readLastRoom);
   const reducedMotion = Boolean(useReducedMotion());
   const { playCard } = useTableSounds();
   const rulesTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -272,7 +257,7 @@ function LandingScreen() {
       if (!response.ok) {
         throw new Error("Couldn't start a game. Check your connection and try again.");
       }
-      const payload = createRoomResponseSchema.parse(await readJsonOrThrow(response));
+      const payload = createRoomResponseSchema.parse(await response.json());
       const settleMs = (reducedMotion ? 0 : START_CARD_SETTLE_MS) - (Date.now() - startedAt);
       if (settleMs > 0) {
         await new Promise((resolve) => window.setTimeout(resolve, settleMs));
@@ -315,6 +300,7 @@ function LandingScreen() {
 
   return (
     <section className={classes("title-screen", busy && "title-screen-starting")}>
+      <TableLight partner="gone" self={busy ? "down" : "here"} />
       <div className="title-scene" inert={rulesOpen}>
         <header className="room-bar title-bar">
           <span aria-hidden="true" />
@@ -356,6 +342,11 @@ function LandingScreen() {
                   <p className="title-pitch">
                     You both get cards from 1 to 100. Play them lowest to highest without talking, and see how far you get.
                   </p>
+                  {lastRoom ? (
+                    <a className={classes(buttonClass("text"), "title-resume")} href={`/room/${lastRoom.roomId}#${lastRoom.token}`}>
+                      Go back to your last game
+                    </a>
+                  ) : null}
                   {error ? <p className="inline-error" role="alert">{error}</p> : null}
                 </motion.div>
               )}
@@ -403,14 +394,12 @@ function EmptySeat() {
       <div className="partner-id">
         <i aria-hidden="true" className="presence-dot presence-empty" />
         <strong>Empty seat</strong>
-        <span>Whoever gets your link sits here</span>
       </div>
-      <div aria-hidden="true" className="partner-hand">
-        <div className="partner-backs partner-backs-ghost">
-          <i />
-          <i />
-        </div>
+      <div aria-hidden="true" className="partner-backs partner-backs-ghost">
+        <i />
+        <i />
       </div>
+      <span className="partner-count">Whoever gets your link sits here</span>
     </div>
   );
 }
@@ -546,8 +535,8 @@ function RulesCard(props: { onClose: () => void }) {
                 <p>One of you starts a game and sends the other the link. They just open it and they're in (no account or anything).</p>
               </li>
               <li>
-                <h3>Both press Ready, then stop talking</h3>
-                <p>You'll hear a bowl and see a ring close. From then on, no talking until the level's done.</p>
+                <h3>Look at your cards, then hold a hand down</h3>
+                <p>When you're both holding, a ring closes. From then on, no talking until the level's done. If either of you lets go early it just stops, so take your time.</p>
               </li>
               <li>
                 <h3>Play your lowest card when it feels right</h3>
@@ -561,11 +550,15 @@ function RulesCard(props: { onClose: () => void }) {
             <dl className="rules-card-extra">
               <div>
                 <dt>If a card's played too early</dt>
-                <dd>You lose a life. Any lower cards still in your hands get thrown out, so you can carry on with the level.</dd>
+                <dd>You lose a life and the lower cards get thrown out. Put your hands back down and carry on with the level.</dd>
               </div>
               <div>
                 <dt>If you're both stuck</dt>
                 <dd>Either of you can ask to throw a star. If the other says yes, you both throw out your lowest card.</dd>
+              </div>
+              <div>
+                <dt>If you need a second</dt>
+                <dd>Either of you can pause whenever you like. You can talk while it's paused, and you both hold a hand down to start again.</dd>
               </div>
               <div>
                 <dt>Lives and stars</dt>
@@ -573,7 +566,7 @@ function RulesCard(props: { onClose: () => void }) {
               </div>
               <div>
                 <dt>Keys</dt>
-                <dd><kbd>Space</kbd> plays your lowest card, <kbd>P</kbd> pauses, <kbd>T</kbd> asks for a star and <kbd>F</kbd> goes full screen.</dd>
+                <dd><kbd>Space</kbd> holds your hand down, then plays your lowest card. <kbd>P</kbd> pauses, <kbd>T</kbd> asks for a star and <kbd>F</kbd> goes full screen.</dd>
               </div>
             </dl>
           </div>
@@ -641,17 +634,55 @@ function CenteredMessage(props: { title: string; body: string; action?: ReactNod
 /* Room                                                                */
 /* ------------------------------------------------------------------ */
 
+const SENT_CARD_TIMEOUT_MS = 1500;
+const typingTargets = ["INPUT", "TEXTAREA"];
+
 function RoomScreen(props: { roomId: string; token: string | null }) {
   const snapshot = useRoomStore((state) => state.snapshot);
   const connectionState = useRoomStore((state) => state.connectionState);
   const error = useRoomStore((state) => state.error);
   const banner = useRoomStore((state) => state.banner);
   const clearBanner = useRoomStore((state) => state.clearBanner);
-  const levelAdvanceHoldUntilMs = useRoomStore((state) => state.levelAdvanceOverlayHoldUntilMs);
+  const tableHoldUntilMs = useRoomStore((state) => state.tableHoldUntilMs);
   const nowMs = useRoomStore((state) => state.nowMs);
+  const runRecord = useRoomStore((state) => state.runRecord);
   const reducedMotion = Boolean(useReducedMotion());
   const { reconnectNow, sendEvent } = useRoomSession(props.roomId, props.token);
-  const { playCardTap } = useRoomSounds(snapshot);
+  const { playCardTap, playDeal } = useRoomSounds(snapshot);
+  // The card you've just pressed, until the table answers. Stops a double tap playing two.
+  const [sentCard, setSentCard] = useState<number | null>(null);
+  const playedFromRef = useRef<DOMRect | null>(null);
+
+  const holdingTable = tableHoldUntilMs !== null && nowMs < tableHoldUntilMs;
+  const lowestCard = snapshot?.players[snapshot.viewerSeatId].hand[0] ?? null;
+  const connectionInterrupted = connectionState === "closed"
+    || connectionState === "reconnecting"
+    || connectionState === "replaced"
+    || (snapshot !== null && connectionState === "connecting");
+  const live = snapshot !== null && isRoundLive(snapshot, nowMs);
+  const starWaiting = snapshot?.pendingRequest?.kind === "scan";
+  const canPlay = live && !starWaiting && !connectionInterrupted && lowestCard !== null;
+
+  useStayAwake(snapshot !== null && snapshot.phase !== "waiting" && snapshot.phase !== "won" && snapshot.phase !== "lost");
+  useClockTicks([snapshot?.transitionEndsAt ?? null, tableHoldUntilMs], nowMs);
+
+  const playLowestCard = () => {
+    if (!canPlay || lowestCard === null || lowestCard === sentCard) {
+      return;
+    }
+    playedFromRef.current = document.querySelector(".hand-card-active")?.getBoundingClientRect() ?? null;
+    playCardTap();
+    setSentCard(lowestCard);
+    sendEvent({ card: lowestCard, type: "play_lowest_card" });
+  };
+
+  useEffect(() => {
+    if (sentCard === null) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setSentCard(null), SENT_CARD_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [sentCard]);
 
   useEffect(() => {
     if (!banner) {
@@ -661,34 +692,55 @@ function RoomScreen(props: { roomId: string; token: string | null }) {
     return () => window.clearTimeout(timer);
   }, [banner, clearBanner]);
 
+  // Your name follows you into every room, so you only ever type it once.
+  const viewerSeatId = snapshot?.viewerSeatId ?? null;
+  const unnamed = snapshot !== null && isUnnamed(snapshot.players[snapshot.viewerSeatId]);
+  const sendRememberedName = useEffectEvent(() => {
+    const displayName = readName();
+    if (displayName && unnamed) {
+      sendEvent({ displayName, type: "set_name" });
+    }
+  });
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!snapshot) {
-        return;
-      }
-      const target = event.target;
-      if (target instanceof HTMLElement && ["INPUT", "TEXTAREA"].includes(target.tagName)) {
-        return;
-      }
+    if (viewerSeatId !== null && connectionState === "open") {
+      sendRememberedName();
+    }
+  }, [connectionState, viewerSeatId]);
 
-      const key = event.key.toLowerCase();
-      const live = isRoundLive(snapshot, Date.now());
-      if (key === "f") {
-        void toggleFullscreen();
-      } else if (live && event.key === " ") {
-        event.preventDefault();
-        playCardTap();
-        sendEvent({ type: "play_lowest_card" });
-      } else if (key === "p" && live && snapshot.pendingRequest === null) {
-        sendEvent({ type: "request_pause" });
-      } else if ((key === "t" || key === "s") && live && snapshot.pendingRequest === null && snapshot.scans > 0) {
-        sendEvent({ type: "request_scan" });
-      }
-    };
+  // The new hand is dealt once the finished table has had its moment.
+  const dealKey = snapshot?.phase === "between_levels" && !holdingTable
+    ? snapshot.players[snapshot.viewerSeatId].hand.join("-")
+    : null;
+  const dealSound = useEffectEvent((key: string) => playDeal(key.split("-").length));
+  useEffect(() => {
+    if (dealKey) {
+      dealSound(dealKey);
+    }
+  }, [dealKey]);
 
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [playCardTap, sendEvent, snapshot]);
+  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    const target = event.target;
+    if (!snapshot || event.repeat || event.ctrlKey || event.metaKey || event.altKey
+      || (target instanceof HTMLElement && typingTargets.includes(target.tagName))) {
+      return;
+    }
+    const key = event.key.toLowerCase();
+    if (key === "f") {
+      void toggleFullscreen();
+    } else if (live && event.key === " ") {
+      event.preventDefault();
+      playLowestCard();
+    } else if (key === "p" && live && !starWaiting) {
+      sendEvent({ type: "request_pause" });
+    } else if ((key === "t" || key === "s") && live && !starWaiting && snapshot.scans > 0) {
+      sendEvent({ type: "request_scan" });
+    }
+  });
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onKeyDown(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
 
   if (!props.token) {
     return (
@@ -700,71 +752,88 @@ function RoomScreen(props: { roomId: string; token: string | null }) {
     );
   }
 
-  if (!snapshot) {
-    const failed = connectionState === "error" || connectionState === "closed";
+  if (connectionState === "refused") {
     return (
       <CenteredMessage
-        action={failed ? (
-          <button className={buttonClass("primary")} onClick={reconnectNow} type="button">Try again</button>
+        action={<a className={buttonClass("primary")} href="/">Back to the table</a>}
+        body={error ?? "Couldn't get you into the game."}
+        title="Couldn't get you in"
+      />
+    );
+  }
+
+  if (!snapshot) {
+    const struggling = connectionState === "closed" || connectionState === "reconnecting";
+    return (
+      <CenteredMessage
+        action={struggling ? (
+          <button className={buttonClass("primary")} onClick={reconnectNow} type="button">Try now</button>
         ) : undefined}
-        body={error ?? "Finding your seat…"}
-        title={error ? "Couldn't get you in" : "Joining the room"}
+        body={struggling ? "Can't reach the game. Check your connection, it'll keep trying." : "Finding your seat…"}
+        title={struggling ? "Still trying" : "Joining the room"}
       />
     );
   }
 
   const { other, self } = selfAndOther(snapshot);
-  const focusRemainingMs = snapshot.transitionEndsAt === null
-    ? 0
-    : Math.max(0, snapshot.transitionEndsAt - nowMs);
-  const isFocusing = snapshot.phase === "focus_transition" && focusRemainingMs > 0;
-  const isRoundInteractive = isRoundLive(snapshot, nowMs);
-  const canRequest = isRoundInteractive && snapshot.pendingRequest === null;
-  const canRequestStar = canRequest && snapshot.scans > 0;
-  const isHoldingLevelClear = levelAdvanceHoldUntilMs !== null && nowMs < levelAdvanceHoldUntilMs;
-  const connectionInterrupted = connectionState === "closed"
-    || connectionState === "error"
-    || connectionState === "reconnecting";
-  const showTable = !(
-    snapshot.phase === "waiting"
-    || (snapshot.phase === "between_levels" && !isHoldingLevelClear)
-    || isFocusing
-    || snapshot.phase === "won"
-    || snapshot.phase === "lost"
-  );
-  const playLowestCard = () => {
-    playCardTap();
-    sendEvent({ type: "play_lowest_card" });
+  const partner = partnerName(other);
+  const names: TableNames = { partner, selfSeatId: snapshot.viewerSeatId };
+  const gameOver = snapshot.phase === "won" || snapshot.phase === "lost";
+  const focusing = snapshot.phase === "focus_transition" && !live;
+  const waitingForHands = !holdingTable && (snapshot.phase === "between_levels" || snapshot.phase === "paused" || focusing);
+  const showTable = holdingTable || live;
+  // A cleared level comes with the next hand already dealt. Keep it back until the table's moved on.
+  const nextHandWaiting = holdingTable && snapshot.phase === "between_levels";
+  const visibleHand = nextHandWaiting ? [] : self.hand;
+  const newLevel = !holdingTable && snapshot.phase === "between_levels";
+  const canRequest = live && !starWaiting && !connectionInterrupted;
+  const latest = snapshot.pile[snapshot.pile.length - 1];
+
+  const rename = (displayName: string) => {
+    rememberName(displayName);
+    sendEvent({ displayName, type: "set_name" });
   };
 
   return (
     <section
       className={classes(
         "room-screen",
-        `room-phase-${snapshot.phase}`,
-        isFocusing && "room-focusing",
+        focusing && "room-focusing",
+        live && "room-live",
+        snapshot.phase === "waiting" && "room-waiting",
         connectionInterrupted && "room-screen-interrupted"
       )}
     >
+      <TableLight
+        live={live}
+        meeting={focusing || nextHandWaiting || snapshot.phase === "won"}
+        partner={!other.connected ? "gone" : waitingForHands && other.ready ? "down" : "here"}
+        self={waitingForHands && self.ready ? "down" : "here"}
+      />
+      {showTable && latest && !reducedMotion ? (
+        <i
+          aria-hidden="true"
+          className={classes("play-light", latest.seatId === self.seatId ? "play-light-self" : "play-light-partner")}
+          key={`${latest.value}-${latest.timestamp}`}
+        />
+      ) : null}
+
       <header className="room-bar">
         <p className="wordmark">The Mind</p>
         <LevelReadout level={snapshot.currentLevel} maxLevel={snapshot.maxLevel} />
         <div className="room-status">
           <ResourceIcons count={snapshot.lives} kind="life" />
           <ResourceIcons count={snapshot.scans} kind="star" />
-          {snapshot.inviteLink && !other.hasJoined ? (
-            <span className="room-bar-invite"><CopyInviteButton inviteLink={snapshot.inviteLink} /></span>
-          ) : null}
           <SettingsMenu
             inviteLink={snapshot.inviteLink}
-            name={self.displayName}
-            onRename={(displayName) => sendEvent({ displayName, type: "set_name" })}
+            name={isUnnamed(self) ? "" : self.displayName}
+            onRename={rename}
           />
         </div>
       </header>
 
       <AnimatePresence>
-        {banner ? (
+        {banner?.text ? (
           <motion.div
             animate={{ opacity: 1, y: 0 }}
             aria-live="polite"
@@ -782,72 +851,73 @@ function RoomScreen(props: { roomId: string; token: string | null }) {
       </AnimatePresence>
 
       {banner?.effect === "life_lost" && !reducedMotion ? (
-        <div aria-hidden="true" className="life-flash" key={`flash-${banner.text}`} />
+        <div aria-hidden="true" className="life-flash" key={`flash-${snapshot.lives}`} />
       ) : null}
 
       <section className="game-board">
-        <PartnerLane phase={snapshot.phase} player={other} />
+        <PartnerLane handCount={nextHandWaiting ? 0 : other.handCount} player={other} />
 
         {connectionInterrupted ? (
-          <div className="reconnect-strip" role="status">
-            <div>
-              <strong>Connection dropped</strong>
-              <span>Trying to get you back in. The table stays as it was.</span>
-            </div>
-            <button className={buttonClass("secondary")} onClick={reconnectNow} type="button">Retry now</button>
-          </div>
+          <ConnectionStrip onRetry={reconnectNow} replaced={connectionState === "replaced"} />
         ) : null}
 
         <div className="table-center">
           {showTable ? (
             <div className="live-table-content">
               <PileStack
-                partnerName={other.displayName}
+                doneLevel={holdingTable && snapshot.summary?.kind === "level_cleared" ? snapshot.summary.level : null}
+                names={names}
                 pile={snapshot.pile}
+                playedFromRef={playedFromRef}
                 reducedMotion={reducedMotion}
-                selfSeatId={snapshot.viewerSeatId}
-                summary={snapshot.summary}
               />
               <AnimatePresence>
-                {snapshot.pendingRequest ? (
-                  <PendingRequestPanel
-                    key={snapshot.pendingRequest.kind}
-                    selfSeatId={snapshot.viewerSeatId}
+                {starWaiting ? (
+                  <StarRequest
+                    asking={!snapshot.pendingRequest || snapshot.pendingRequest.requesterSeatId === self.seatId}
+                    key="star"
+                    partner={partner}
                     sendEvent={sendEvent}
-                    snapshot={snapshot}
                   />
                 ) : null}
               </AnimatePresence>
             </div>
-          ) : (
-            <TableState
-              focusRemainingMs={focusRemainingMs}
-              onRename={(displayName) => sendEvent({ displayName, type: "set_name" })}
+          ) : waitingForHands ? (
+            <HandsPanel
+              connected={!connectionInterrupted}
+              focusing={focusing}
+              names={names}
+              onRename={rename}
               other={other}
               self={self}
               sendEvent={sendEvent}
               snapshot={snapshot}
             />
+          ) : gameOver ? (
+            <GameOver names={names} other={other} record={runRecord} self={self} sendEvent={sendEvent} snapshot={snapshot} />
+          ) : (
+            <WaitingForPartner onRename={rename} self={self} snapshot={snapshot} />
           )}
         </div>
 
         <NumberLine
-          celebrating={isHoldingLevelClear || snapshot.phase === "won"}
-          hand={self.hand}
-          live={isRoundInteractive}
-          pile={snapshot.pile}
+          celebrating={(nextHandWaiting && snapshot.summary?.kind === "level_cleared") || snapshot.phase === "won"}
+          hand={visibleHand}
+          live={live}
+          pile={newLevel ? [] : snapshot.pile}
           selfSeatId={snapshot.viewerSeatId}
         />
 
         <HandZone
-          isRoundInteractive={isRoundInteractive && snapshot.pendingRequest === null && !connectionInterrupted}
+          canPlay={canPlay}
+          dealing={newLevel}
+          hand={visibleHand}
+          note={live ? `You're out of cards. It's down to ${partner} now.` : ""}
           onPlay={playLowestCard}
-          partnerName={other.displayName}
-          phase={snapshot.phase}
-          self={self}
+          sentCard={sentCard}
         />
 
-        <div className="table-actions">
+        <div className={classes("table-actions", !live && "table-actions-idle")}>
           <button
             className={buttonClass("secondary")}
             disabled={!canRequest}
@@ -856,10 +926,10 @@ function RoomScreen(props: { roomId: string; token: string | null }) {
           >
             Pause
           </button>
-          <p className="shortcut-note">Space plays your lowest card · P pause · T star · F full screen</p>
+          <p className="shortcut-note">Space plays your lowest card · P pause · T star</p>
           <button
             className={buttonClass("secondary")}
-            disabled={!canRequestStar}
+            disabled={!canRequest || snapshot.scans === 0}
             onClick={() => sendEvent({ type: "request_scan" })}
             type="button"
           >
@@ -868,6 +938,47 @@ function RoomScreen(props: { roomId: string; token: string | null }) {
         </div>
       </section>
     </section>
+  );
+}
+
+/** Wakes the screen at the exact moments something is due, instead of polling for them. */
+function useClockTicks(deadlines: Array<number | null>, nowMs: number): void {
+  const tick = useRoomStore((state) => state.tickRealClock);
+  const next = deadlines.reduce<number | null>(
+    (soonest, at) => (at !== null && at > nowMs && (soonest === null || at < soonest) ? at : soonest),
+    null
+  );
+  useEffect(() => {
+    if (next === null) {
+      return undefined;
+    }
+    const timer = window.setTimeout(tick, Math.max(0, next - serverNow()) + 1);
+    return () => window.clearTimeout(timer);
+  }, [next, nowMs, tick]);
+}
+
+const seatDefaultNames: Record<SeatId, string> = { guest: "Guest", host: "Host" };
+
+/** Nobody's name is "Guest". Until they've typed one, they're "your partner". */
+function isUnnamed(player: Player): boolean {
+  return player.displayName === seatDefaultNames[player.seatId];
+}
+
+function partnerName(player: Player): string {
+  return isUnnamed(player) ? "your partner" : player.displayName;
+}
+
+function ConnectionStrip(props: { replaced: boolean; onRetry: () => void }) {
+  return (
+    <div className={classes("reconnect-strip", !props.replaced && "reconnect-strip-late")} role="status">
+      <div>
+        <strong>{props.replaced ? "This game's open somewhere else" : "Connection dropped"}</strong>
+        <span>{props.replaced ? "You can only be in one place at a time." : "Getting you back in. Nothing's lost."}</span>
+      </div>
+      <button className={buttonClass("secondary")} onClick={props.onRetry} type="button">
+        {props.replaced ? "Play here" : "Try now"}
+      </button>
+    </div>
   );
 }
 
@@ -915,162 +1026,242 @@ function ResourceIcons(props: { kind: "life" | "star"; count: number; label?: st
   );
 }
 
-function TableState(props: {
-  snapshot: RoomState;
-  self: Player;
-  other: Player;
-  focusRemainingMs: number;
-  sendEvent: (event: ClientEvent) => void;
-  onRename: (name: string) => void;
-}) {
-  const { other, self, snapshot } = props;
-
-  let content: ReactNode;
-  let key: string;
-
-  if (snapshot.phase === "waiting") {
-    key = "waiting";
-    content = (
-      <>
-        <h2>{other.hasJoined ? "You're both here" : "Waiting for your partner"}</h2>
-        <p>
-          {other.hasJoined
-            ? "Setting things up…"
-            : "Send them the link. They just open it and they're in (no account needed)."}
-        </p>
-        {snapshot.inviteLink && !other.hasJoined ? <CopyInviteButton inviteLink={snapshot.inviteLink} primary /> : null}
-        <NameEditor key={self.displayName} onSubmit={props.onRename} value={self.displayName} />
-      </>
-    );
-  } else if (snapshot.phase === "focus_transition") {
-    key = "focus";
-    const progress = clampNumber(props.focusRemainingMs / FOCUS_TRANSITION_MS, 0, 1);
-    content = (
-      <>
-        <div className="focus-ring" style={{ "--focus-progress": progress } as CSSProperties}>
-          <svg aria-hidden="true" viewBox="0 0 120 120">
-            <circle className="focus-ring-track" cx="60" cy="60" r="54" />
-            <circle className="focus-ring-fill" cx="60" cy="60" pathLength="1" r="54" />
-          </svg>
-          <strong>{Math.max(1, Math.ceil(props.focusRemainingMs / 1000))}</strong>
-        </div>
-        <h2>No more talking</h2>
-        <p>Cards are live once the ring closes.</p>
-      </>
-    );
-  } else if (snapshot.phase === "won" || snapshot.phase === "lost") {
-    key = snapshot.phase;
-    const won = snapshot.phase === "won";
-    const reached = snapshot.summary && "level" in snapshot.summary ? snapshot.summary.level : snapshot.currentLevel;
-    content = (
-      <>
-        <h2>{won ? "All 12 levels done" : "Out of lives"}</h2>
-        <p>{won ? "That's the whole game done. Not bad at all." : `You got to level ${reached}. Want another go?`}</p>
-        <ReadinessRow other={other} self={self} />
-        <button
-          className={buttonClass("primary")}
-          disabled={self.ready}
-          onClick={() => props.sendEvent({ type: "request_rematch" })}
-          type="button"
-        >
-          {self.ready ? `Waiting for ${other.displayName}` : "Play again"}
-        </button>
-      </>
-    );
-  } else {
-    key = `ready-${snapshot.currentLevel}`;
-    const cleared = snapshot.summary?.kind === "level_cleared" ? snapshot.summary : null;
-    content = (
-      <>
-        {cleared ? <p className="state-kicker">Level {cleared.level} done</p> : null}
-        <h2>Level {snapshot.currentLevel}</h2>
-        <p>You each get {countLabel(snapshot.currentLevel, "card")} this time.</p>
-        {cleared && (cleared.rewards.life || cleared.rewards.scan) ? (
-          <div className="reward-row">
-            {cleared.rewards.life ? <span className="reward reward-life">+1 life</span> : null}
-            {cleared.rewards.scan ? <span className="reward reward-star">+1 throwing star</span> : null}
-          </div>
-        ) : null}
-        <ReadinessRow other={other} self={self} />
-        <button
-          className={buttonClass("primary")}
-          disabled={!snapshot.canStartLevel}
-          onClick={() => props.sendEvent({ type: "ready_for_level" })}
-          type="button"
-        >
-          {self.ready ? `Waiting for ${other.displayName}` : "Ready"}
-        </button>
-      </>
-    );
-  }
-
+function StateMessage(props: { children: ReactNode; className?: string }) {
   return (
     <motion.div
       animate={{ opacity: 1, y: 0 }}
-      className={classes("state-message", key === "focus" && "state-message-focus")}
+      className={classes("state-message", props.className)}
       initial={{ opacity: 0, y: 10 }}
-      key={key}
       transition={{ duration: 0.26, ease: revealEase }}
     >
-      {content}
+      {props.children}
     </motion.div>
   );
 }
 
-function ReadinessRow(props: { self: Player; other: Player }) {
+function WaitingForPartner(props: { snapshot: RoomState; self: Player; onRename: (name: string) => void }) {
+  const { inviteLink } = props.snapshot;
   return (
-    <ul className="readiness" aria-label="Who is ready">
-      <li className={classes("readiness-self", props.self.ready && "is-ready")}>
-        <i aria-hidden="true" />{props.self.ready ? "You're ready" : "You're not ready yet"}
-      </li>
-      <li className={classes("readiness-partner", props.other.ready && "is-ready")}>
-        <i aria-hidden="true" />{props.other.displayName} {props.other.ready ? "is ready" : props.other.connected ? "isn't ready yet" : "is away"}
-      </li>
-    </ul>
+    <StateMessage key="waiting">
+      <h2>Waiting for your partner</h2>
+      <p>Send them the link. They just open it and they're in (no account needed).</p>
+      {inviteLink ? <InviteButtons inviteLink={inviteLink} /> : null}
+      <NameEditor key={props.self.displayName} onSubmit={props.onRename} value={isUnnamed(props.self) ? "" : props.self.displayName} />
+    </StateMessage>
   );
 }
 
-function PartnerLane(props: { player: Player; phase: RoomState["phase"] }) {
+/** What just happened, and what to call this moment, before you both put a hand down. */
+function handsHeading(snapshot: RoomState, other: Player, names: TableNames): { title: string; lines: string[]; kicker?: string; recap?: string | null } {
+  const pending = snapshot.pendingRequest;
+  if (pending?.kind === "pause") {
+    const mine = pending.requesterSeatId === names.selfSeatId;
+    switch (pending.cause) {
+      case "misplay":
+        return { lines: [describeMistake(snapshot.pile, names) ?? "That card was played too early."], title: "That's a life gone" };
+      case "star":
+        return { lines: [describeStar(snapshot.pile, names) ?? "You both threw out your lowest card."], title: "Star thrown" };
+      case "dropped":
+        if (mine) {
+          return { lines: ["Your connection dropped, so the round stopped. Nothing's lost."], title: "You're back" };
+        }
+        return other.connected
+          ? { lines: ["The round stopped while they were gone. Nothing's lost."], title: `${sentenceStart(names.partner)}'s back` }
+          : { lines: ["The round's stopped until they're back. Nothing's lost."], title: `${sentenceStart(names.partner)} dropped out` };
+      case "asked":
+        return { lines: ["You can talk now if you need to."], title: mine ? "Paused" : `${sentenceStart(names.partner)} paused` };
+    }
+  }
+
+  const title = `Level ${snapshot.currentLevel}`;
+  const cleared = snapshot.summary?.kind === "level_cleared" ? snapshot.summary : null;
+  if (!cleared) {
+    return { lines: ["Have a look at your card first."], title };
+  }
+  const last = snapshot.pile[snapshot.pile.length - 1];
+  const beforeLast = snapshot.pile[snapshot.pile.length - 2];
+  const endedOnMistake = last?.resolution === "played" && beforeLast?.resolution === "misplay_discard";
+  const line = endedOnMistake ? describeMistake(snapshot.pile, names) : describeClosestCall(snapshot.pile, names);
+  const reward = cleared.rewards.life ? ", and you get a life" : cleared.rewards.scan ? ", and you get a star" : "";
+  return {
+    kicker: endedOnMistake ? `Level ${cleared.level} done, but it cost you a life` : `Level ${cleared.level} done${reward}`,
+    lines: [],
+    recap: line,
+    title
+  };
+}
+
+/**
+ * The start of every round, and the restart after every stop. It stays mounted
+ * right through the countdown so your finger never loses the spot it's holding.
+ */
+function HandsPanel(props: {
+  snapshot: RoomState;
+  self: Player;
+  other: Player;
+  names: TableNames;
+  focusing: boolean;
+  connected: boolean;
+  sendEvent: (event: ClientEvent) => void;
+  onRename: (name: string) => void;
+}) {
+  const { focusing, names, other, self, snapshot } = props;
+  const heading = handsHeading(snapshot, other, names);
+  const partner = sentenceStart(names.partner);
+  const askName = isUnnamed(self) && snapshot.currentLevel === 1 && snapshot.phase === "between_levels" && !self.ready;
+
+  // On short screens these keep their space while the ring closes, so the circles stay put.
+  const quiet = focusing ? "hands-quiet" : undefined;
+
+  let status: ReactNode;
+  if (focusing) {
+    status = "Keep it there until the ring closes.";
+  } else if (!other.connected) {
+    status = `${partner}'s away at the moment.`;
+  } else if (self.ready) {
+    status = `Waiting for ${names.partner} to put a hand down.`;
+  } else if (other.ready) {
+    status = `${partner}'s hand is down. Hold yours down too.`;
+  } else {
+    status = (
+      <>
+        Hold your hand down when you're ready.
+        <span className="keyboard-only"> Space works too.</span>
+      </>
+    );
+  }
+
+  return (
+    <StateMessage className="state-message-hands" key="hands">
+      <div className="hands-heading">
+        {heading.kicker ? <p className={classes("state-kicker", quiet)}>{heading.kicker}</p> : null}
+        <h2>{focusing ? "No more talking" : heading.title}</h2>
+        {heading.lines.map((line) => <p className={quiet} key={line}>{line}</p>)}
+      </div>
+      <HandSpot
+        closingUntil={focusing ? snapshot.transitionEndsAt : null}
+        // A dropped connection takes your hand off the table, so start fresh when it's back.
+        key={props.connected ? "on" : "off"}
+        onDown={() => props.sendEvent({ type: "hand_down" })}
+        onUp={() => props.sendEvent({ type: "hand_up" })}
+        partnerDown={other.ready}
+        selfDown={self.ready}
+      />
+      <div className="hands-footer">
+        <p aria-live="polite" className="hands-status">{status}</p>
+        {heading.recap ? <p className={classes("hands-recap", quiet)}>{heading.recap}</p> : null}
+        {askName ? <NameEditor key={self.displayName} onSubmit={props.onRename} value="" /> : null}
+      </div>
+    </StateMessage>
+  );
+}
+
+function GameOver(props: {
+  snapshot: RoomState;
+  self: Player;
+  other: Player;
+  names: TableNames;
+  record: RunRecord | null;
+  sendEvent: (event: ClientEvent) => void;
+}) {
+  const { names, other, record, self, snapshot } = props;
+  const won = snapshot.phase === "won";
+  const reached = `You got to level ${snapshot.currentLevel}.`;
+  const best = !record ? "" : record.isNewBest ? " That's the furthest you've been." : ` Your furthest is level ${record.best}.`;
+  return (
+    <StateMessage key={snapshot.phase}>
+      {won ? <HandDiscs partner self together /> : null}
+      <h2>{won ? "All 12 levels done" : "Out of lives"}</h2>
+      {won
+        ? <p>That's the whole game done. Not bad at all.</p>
+        : <><p>{describeMistake(snapshot.pile, names)}</p><p>{reached}{best}</p></>}
+      <button
+        className={buttonClass("primary")}
+        disabled={self.ready}
+        onClick={() => props.sendEvent({ type: "request_rematch" })}
+        type="button"
+      >
+        {self.ready ? `Waiting for ${names.partner}` : "Play again"}
+      </button>
+      {other.ready && !self.ready ? <p className="hands-status">{sentenceStart(names.partner)} wants another go.</p> : null}
+    </StateMessage>
+  );
+}
+
+function PartnerLane(props: { player: Player; handCount: number }) {
   // Until they've opened the link, it's the same empty seat you saw on the title table.
   if (!props.player.hasJoined) {
     return <EmptySeat />;
   }
-  const visibleBacks = Math.min(props.player.handCount, 8);
-  const presence = describePresence(props.player);
+  const visibleBacks = Math.min(props.handCount, 12);
+  const name = sentenceStart(partnerName(props.player));
   return (
     <div className="partner-lane">
       <div className="partner-id">
         <i aria-hidden="true" className={classes("presence-dot", props.player.connected && "presence-here")} />
-        <strong>{props.player.displayName}</strong>
-        <span>{presence}</span>
+        <strong>{name}</strong>
+        {props.player.connected ? null : <span>Away</span>}
       </div>
-      <div className="partner-hand" aria-label={`${props.player.displayName} holds ${countLabel(props.player.handCount, "hidden card")}`}>
-        <div className="partner-backs" aria-hidden="true">
-          <AnimatePresence initial={false}>
-            {Array.from({ length: visibleBacks }).map((_, index) => (
-              <motion.i
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 18 }}
-                initial={{ opacity: 0, y: -10 }}
-                key={index}
-                transition={{ duration: 0.22, ease: revealEase }}
-              />
-            ))}
-          </AnimatePresence>
-        </div>
-        {props.player.handCount > 0 || props.phase === "in_round" ? (
-          <span>{countLabel(props.player.handCount, "card")}</span>
-        ) : null}
+      <div aria-hidden="true" className="partner-backs">
+        <AnimatePresence initial={false}>
+          {Array.from({ length: visibleBacks }).map((_, index) => (
+            <motion.i
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, transition: { duration: 0.1 } }}
+              initial={{ opacity: 0, y: -14 }}
+              key={index}
+              transition={{ delay: index * DEAL_SPACING_S, duration: 0.22, ease: revealEase }}
+            />
+          ))}
+        </AnimatePresence>
       </div>
+      <span aria-label={`${name} has ${countLabel(props.handCount, "card")} left`} className="partner-count">
+        {props.handCount > 0 ? countLabel(props.handCount, "card") : ""}
+      </span>
     </div>
   );
 }
 
+// Cards older than this were already on the table, so they shouldn't fly in again.
+const FRESH_CARD_MS = 1500;
+
+/** Moves a card onto the pile from wherever it was held: your hand, or theirs. */
+function FlyingCard(props: { card: ResolvedCard; fromSelf: boolean; still: boolean; playedFromRef: RefObject<DOMRect | null>; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const flyIn = useEffectEvent((element: HTMLDivElement) => {
+    if (props.still || serverNow() - props.card.timestamp > FRESH_CARD_MS) {
+      return undefined;
+    }
+    const source = props.fromSelf
+      ? props.playedFromRef.current ?? document.querySelector(".hand-zone")?.getBoundingClientRect()
+      : document.querySelector(".partner-backs")?.getBoundingClientRect();
+    const target = element.getBoundingClientRect();
+    if (!source || target.height === 0) {
+      return undefined;
+    }
+    const x = source.left + source.width / 2 - (target.left + target.width / 2);
+    const y = source.top + source.height / 2 - (target.top + target.height / 2);
+    const scale = clampNumber(source.height / target.height, 0.15, 1);
+    return element.animate(
+      [{ transform: `translate(${x}px, ${y}px) scale(${scale})` }, { transform: "none" }],
+      { duration: 340, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+    );
+  });
+
+  useLayoutEffect(() => {
+    const flight = ref.current ? flyIn(ref.current) : undefined;
+    return () => flight?.cancel();
+  }, []);
+
+  return <div className="pile-slot" ref={ref}>{props.children}</div>;
+}
+
 function PileStack(props: {
+  /** Set while a finished level is having its moment. */
+  doneLevel: number | null;
   pile: RoomState["pile"];
-  selfSeatId: SeatId;
-  partnerName: string;
-  summary: RoomState["summary"];
+  names: TableNames;
+  playedFromRef: RefObject<DOMRect | null>;
   reducedMotion: boolean;
 }) {
   if (props.pile.length === 0) {
@@ -1082,53 +1273,59 @@ function PileStack(props: {
     );
   }
 
-  const visible = props.pile.slice(-4);
-  const latest = visible[visible.length - 1];
-  const misplayed = props.summary?.kind === "misplay" && latest?.value === props.summary.playedCard;
-  let caption = "";
-  if (latest) {
-    const who = latest.seatId === props.selfSeatId ? "You" : props.partnerName;
-    if (misplayed) {
-      caption = `${latest.value} was played too early`;
-    } else if (latest.resolution === "scan_discard") {
-      caption = "Thrown out with a star";
-    } else if (latest.resolution === "misplay_discard") {
-      caption = "Thrown out after the mistake";
-    } else {
-      caption = `${who} played ${latest.value}`;
-    }
-  }
+  const latest = props.pile[props.pile.length - 1];
+  const together = props.pile.filter((card) => card.timestamp === latest?.timestamp);
+  // Cards that went down in one go (a mistake or a star) spread out, so you can read every one.
+  const spread = together.length > 1;
+  const visible = spread ? together.slice(-5) : props.pile.slice(-4);
+  const mistake = spread && latest?.resolution === "played";
+  const spreadStep = Math.min(106, 230 / Math.max(1, visible.length - 1));
+  const caption = !latest
+    ? ""
+    : mistake
+      ? describeMistake(props.pile, props.names)
+      : props.doneLevel !== null
+        ? `Level ${props.doneLevel} done!`
+      : latest.resolution === "scan_discard"
+        ? describeStar(props.pile, props.names)
+        : `${latest.seatId === props.names.selfSeatId ? "You" : sentenceStart(props.names.partner)} played ${latest.value}`;
 
   return (
-    <div className="pile">
+    <div className={classes("pile", spread && "pile-spread")}>
       <div className="pile-stack">
         {visible.map((card, index) => {
           const depth = visible.length - 1 - index;
-          const fromSelf = card.seatId === props.selfSeatId;
+          const top = depth === 0;
+          const fromSelf = card.seatId === props.names.selfSeatId;
           return (
             <motion.div
-              animate={{
-                opacity: depth === 0 ? 1 : 0.92 - depth * 0.18,
-                rotate: depth === 0 ? cardTilt(card.value) * 0.4 : cardTilt(card.value),
-                scale: depth === 0 ? 1 : 0.9,
-                x: depth * -22,
-                y: depth * 4
-              }}
-              aria-label={`${card.value}`}
-              className={classes(
-                "pile-card",
-                depth === 0 && "pile-card-top",
-                fromSelf ? "pile-card-self" : "pile-card-partner",
-                card.resolution === "misplay_discard" && "pile-card-misplay",
-                card.resolution === "scan_discard" && "pile-card-star",
-                depth === 0 && misplayed && "pile-card-too-early"
-              )}
-              initial={props.reducedMotion ? false : { opacity: 0, scale: 0.94, y: fromSelf ? 70 : -70 }}
-              key={`${card.value}-${card.timestamp}-${card.resolution}`}
+              animate={spread
+                ? { opacity: 1, rotate: cardTilt(card.value) * 0.5, scale: 1, x: `${(index - (visible.length - 1) / 2) * spreadStep}%`, y: 0 }
+                : {
+                    opacity: top ? 1 : 0.92 - depth * 0.18,
+                    rotate: top ? cardTilt(card.value) * 0.4 : cardTilt(card.value),
+                    scale: top ? 1 : 0.9,
+                    x: depth * -22,
+                    y: depth * 4
+                  }}
+              className="pile-place"
+              initial={false}
+              key={`${card.value}-${card.timestamp}`}
               style={{ zIndex: 10 - depth }}
               transition={cardSpring}
             >
-              {card.value}
+              <FlyingCard card={card} fromSelf={fromSelf} playedFromRef={props.playedFromRef} still={props.reducedMotion}>
+                <div
+                  className={classes(
+                    "pile-card",
+                    (top || spread) && "pile-card-top",
+                    fromSelf ? "pile-card-self" : "pile-card-partner",
+                    mistake && top && "pile-card-too-early"
+                  )}
+                >
+                  {card.value}
+                </div>
+              </FlyingCard>
             </motion.div>
           );
         })}
@@ -1136,9 +1333,11 @@ function PileStack(props: {
       <p
         className={classes(
           "pile-caption",
-          latest?.seatId === props.selfSeatId ? "pile-caption-self" : "pile-caption-partner",
-          misplayed && "pile-caption-danger"
+          props.doneLevel !== null && !mistake && "pile-caption-done",
+          !spread && (latest?.seatId === props.names.selfSeatId ? "pile-caption-self" : "pile-caption-partner"),
+          mistake && "pile-caption-danger"
         )}
+        aria-live="polite"
         key={caption}
       >
         {caption}
@@ -1216,22 +1415,23 @@ function NumberLine(props: {
 }
 
 function HandZone(props: {
-  self: Player;
-  partnerName: string;
-  phase: RoomState["phase"];
-  isRoundInteractive: boolean;
+  hand: number[];
+  canPlay: boolean;
+  dealing: boolean;
+  sentCard: number | null;
+  note: string;
   onPlay: () => void;
 }) {
   const measureRef = useRef<HTMLDivElement | null>(null);
-  const handLayout = useHandFanLayout(measureRef, props.self.hand.length);
-  const roundStarted = props.phase === "in_round" || props.phase === "paused" || props.phase === "focus_transition";
+  const { hand } = props;
+  const handLayout = useHandFanLayout(measureRef, hand.length);
 
   return (
     <div className="hand-zone">
       <div className="hand-measure" ref={measureRef}>
-        {props.self.hand.length > 0 ? (
+        {hand.length > 0 ? (
           <div
-            aria-label={`Your hand, ${countLabel(props.self.handCount, "card")}`}
+            aria-label={`Your hand, ${countLabel(hand.length, "card")}`}
             className="hand-fan"
             role="group"
             style={{
@@ -1239,34 +1439,36 @@ function HandZone(props: {
               width: handLayout.totalWidth || undefined
             }}
           >
-            <AnimatePresence initial={false}>
-              {props.self.hand.map((value, index) => {
+            <AnimatePresence>
+              {hand.map((value, index) => {
                 const isActive = index === 0;
                 const style = {
-                  "--card-font-size": `${handLayout.valueFontSize}px`,
+                  "--card-font-size": `${isActive ? handLayout.valueFontSize : handLayout.coveredFontSize}px`,
                   height: handLayout.cardHeight,
                   marginLeft: index === 0 ? 0 : handLayout.step - handLayout.cardWidth,
+                  paddingLeft: isActive ? 0 : handLayout.coveredWidth,
                   width: handLayout.cardWidth,
-                  zIndex: props.self.hand.length - index
+                  zIndex: hand.length - index
                 } as CSSProperties;
-                const playable = isActive && props.isRoundInteractive;
+                const playable = isActive && props.canPlay;
+                const sent = playable && value === props.sentCard;
                 return (
                   <motion.button
-                    animate={{ opacity: 1, y: playable ? -10 : 0 }}
+                    animate={{ opacity: 1, y: sent ? -34 : playable ? -10 : 0 }}
                     className={classes("hand-card", isActive ? "hand-card-active" : "hand-card-muted", playable && "hand-card-playable")}
                     disabled={!playable}
-                    exit={{ opacity: 0, transition: { duration: 0.12 }, y: -60 }}
-                    initial={{ opacity: 0, y: 40 }}
+                    exit={{ opacity: 0, transition: { duration: 0.01 } }}
+                    initial={{ opacity: 0, y: 60 }}
                     key={value}
                     layout
                     onClick={props.onPlay}
                     style={style}
-                    transition={cardSpring}
+                    transition={props.dealing ? { ...cardSpring, delay: index * DEAL_SPACING_S } : cardSpring}
                     type="button"
-                    whileHover={playable ? { y: -16 } : undefined}
-                    whileTap={playable ? { scale: 0.97, y: -4 } : undefined}
+                    whileHover={playable && !sent ? { y: -16 } : undefined}
+                    whileTap={playable && !sent ? { scale: 0.97, y: -20 } : undefined}
                   >
-                    <span className={handLayout.useCornerValue && !isActive ? "card-corner-value" : ""}>{value}</span>
+                    <span>{value}</span>
                     {playable ? <small>Play</small> : null}
                   </motion.button>
                 );
@@ -1275,7 +1477,7 @@ function HandZone(props: {
           </div>
         ) : (
           <div className="empty-hand">
-            <span>{roundStarted ? `You're out of cards. It's down to ${props.partnerName} now.` : "Your cards go here."}</span>
+            <span>{props.note}</span>
           </div>
         )}
       </div>
@@ -1283,61 +1485,37 @@ function HandZone(props: {
   );
 }
 
-function PendingRequestPanel(props: {
-  snapshot: RoomState;
-  selfSeatId: SeatId;
-  sendEvent: (event: ClientEvent) => void;
-}) {
-  const pending = props.snapshot.pendingRequest;
-  if (!pending) {
-    return null;
-  }
-
-  const partnerName = props.snapshot.players[props.selfSeatId === "host" ? "guest" : "host"].displayName;
-  const isAwaitingViewer = !pending.approvals[props.selfSeatId];
-  const isPause = pending.kind === "pause";
-  // Whoever asked has already said yes, so the other person is the one who answers.
-  const title = isPause
-    ? isAwaitingViewer ? `${partnerName} paused` : "Paused"
-    : isAwaitingViewer ? `${partnerName} wants to throw a star` : "Throwing a star?";
-  const body = isAwaitingViewer
-    ? isPause
-      ? "You can talk now if you need to. Carry on when you're both ready."
-      : "If you say yes, you both throw out your lowest card."
-    : isPause
-      ? `Waiting for ${partnerName} to carry on.`
-      : `Waiting for ${partnerName} to say yes or no.`;
-
+/** A pause just stops the round. A star has to be agreed, so this is the one thing that asks. */
+function StarRequest(props: { asking: boolean; partner: string; sendEvent: (event: ClientEvent) => void }) {
+  const title = props.asking ? "Throwing a star?" : `${sentenceStart(props.partner)} wants to throw a star`;
   return (
     <motion.div
       animate={{ opacity: 1, y: 0 }}
-      className={classes("request-sheet", !isPause && "request-sheet-star")}
+      aria-label={title}
+      className="request-sheet"
       exit={{ opacity: 0, transition: { duration: 0.14 }, y: 8 }}
       initial={{ opacity: 0, y: 12 }}
       role="dialog"
-      aria-label={title}
       transition={{ duration: 0.22, ease: revealEase }}
     >
       <h3>{title}</h3>
-      <p>{body}</p>
-      {isAwaitingViewer ? (
-        <div className="request-actions">
-          {isPause ? (
-            <button className={buttonClass("primary")} onClick={() => props.sendEvent({ type: "resume_round" })} type="button">
-              Carry on
+      <p>{props.asking ? `Waiting for ${props.partner} to say yes or no.` : "If you say yes, you both throw out your lowest card."}</p>
+      <div className="request-actions">
+        {props.asking ? (
+          <button className={buttonClass("text")} onClick={() => props.sendEvent({ accepted: false, type: "respond_scan" })} type="button">
+            Never mind
+          </button>
+        ) : (
+          <>
+            <button className={buttonClass("primary")} onClick={() => props.sendEvent({ accepted: true, type: "respond_scan" })} type="button">
+              Throw it
             </button>
-          ) : (
-            <>
-              <button className={buttonClass("primary")} onClick={() => props.sendEvent({ accepted: true, type: "respond_scan" })} type="button">
-                Throw it
-              </button>
-              <button className={buttonClass("text")} onClick={() => props.sendEvent({ accepted: false, type: "respond_scan" })} type="button">
-                Not yet
-              </button>
-            </>
-          )}
-        </div>
-      ) : null}
+            <button className={buttonClass("text")} onClick={() => props.sendEvent({ accepted: false, type: "respond_scan" })} type="button">
+              Not yet
+            </button>
+          </>
+        )}
+      </div>
     </motion.div>
   );
 }
@@ -1404,7 +1582,7 @@ function SettingsMenu(props: { name: string; inviteLink: string | null; onRename
               label="Room tone"
               onChange={setRoomTone}
             />
-            {props.inviteLink ? <CopyInviteButton inviteLink={props.inviteLink} /> : null}
+            {props.inviteLink ? <InviteButtons compact inviteLink={props.inviteLink} /> : null}
           </motion.div>
         ) : null}
       </AnimatePresence>
@@ -1431,21 +1609,41 @@ function Switch(props: { label: string; hint?: string; checked: boolean; disable
   );
 }
 
-function CopyInviteButton(props: { inviteLink: string; primary?: boolean }) {
-  const [copied, setCopied] = useState(false);
+/** Phones get their own share sheet, since that's where the chat with your partner is. */
+function InviteButtons(props: { inviteLink: string; compact?: boolean }) {
+  const [copy, setCopy] = useState<"idle" | "done" | "blocked">("idle");
+  const [canShare] = useState(() => typeof navigator.share === "function" && window.matchMedia("(pointer: coarse)").matches);
+  const main = props.compact ? "secondary" : "primary";
   return (
-    <button
-      className={buttonClass(props.primary ? "primary" : "secondary")}
-      onClick={() => {
-        void navigator.clipboard.writeText(props.inviteLink).then(() => {
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1400);
-        });
-      }}
-      type="button"
-    >
-      {copied ? "Copied" : "Copy link"}
-    </button>
+    <div className="invite-buttons">
+      {canShare ? (
+        <button
+          className={buttonClass(main)}
+          onClick={() => {
+            // Closing the share sheet without picking anyone counts as an error here. It isn't one.
+            navigator.share({ title: "The Mind", url: props.inviteLink }).catch(() => undefined);
+          }}
+          type="button"
+        >
+          Send the link
+        </button>
+      ) : null}
+      <button
+        className={buttonClass(canShare ? "text" : main)}
+        onClick={() => {
+          navigator.clipboard.writeText(props.inviteLink).then(() => {
+            setCopy("done");
+            window.setTimeout(() => setCopy("idle"), 1400);
+          }).catch(() => setCopy("blocked"));
+        }}
+        type="button"
+      >
+        {copy === "done" ? "Copied" : "Copy link"}
+      </button>
+      {copy === "blocked" ? (
+        <input aria-label="Invite link" className="invite-link" onFocus={(event) => event.target.select()} readOnly value={props.inviteLink} />
+      ) : null}
+    </div>
   );
 }
 
@@ -1457,6 +1655,12 @@ function NameEditor(props: { value: string; onSubmit: (nextValue: string) => voi
   return (
     <form
       className="name-editor"
+      onBlur={(event) => {
+        // Leaving the field saves it. Nobody should lose their name by not pressing Save.
+        if (!unchanged && !event.currentTarget.contains(event.relatedTarget)) {
+          props.onSubmit(trimmed);
+        }
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         if (!unchanged) {
@@ -1471,145 +1675,13 @@ function NameEditor(props: { value: string; onSubmit: (nextValue: string) => voi
           id={inputId}
           maxLength={24}
           onChange={(event) => setDraft(event.target.value)}
+          placeholder="So they know who's who"
           value={draft}
         />
         <button className={buttonClass("text")} disabled={unchanged} type="submit">Save</button>
       </div>
     </form>
   );
-}
-
-function useRoomSession(roomId: string, token: string | null) {
-  const setBootstrap = useRoomStore((state) => state.setBootstrap);
-  const applyServerEvent = useRoomStore((state) => state.applyServerEvent);
-  const setConnectionState = useRoomStore((state) => state.setConnectionState);
-  const setError = useRoomStore((state) => state.setError);
-  const reset = useRoomStore((state) => state.reset);
-  const [connectNonce, setConnectNonce] = useState(0);
-  const socketRef = useRef<WebSocket | null>(null);
-  const retryRef = useRef<number | null>(null);
-  const requestRef = useRef(0);
-  const intentionalCloseRef = useRef(false);
-
-  useEffect(() => {
-    if (!token) {
-      return undefined;
-    }
-
-    let cancelled = false;
-    requestRef.current += 1;
-    const currentAttempt = requestRef.current;
-    intentionalCloseRef.current = false;
-    if (retryRef.current !== null) {
-      window.clearTimeout(retryRef.current);
-      retryRef.current = null;
-    }
-
-    setConnectionState(connectNonce === 0 ? "bootstrapping" : "reconnecting");
-    setError(null);
-
-    const bootstrapAndConnect = async () => {
-      try {
-        const response = await fetch(`/api/rooms/${roomId}/bootstrap`, {
-          body: JSON.stringify({
-            appVersion: APP_VERSION,
-            protocolVersion: PROTOCOL_VERSION,
-            token
-          }),
-          headers: { "content-type": "application/json" },
-          method: "POST"
-        });
-        if (!response.ok) {
-          if (response.status === 401 || response.status === 404) {
-            clearStoredRoomToken(roomId);
-          }
-          throw new Error(
-            response.status === 400
-              ? "This page is out of date. Refresh it, then open the link again."
-              : response.status === 401
-                ? "That link doesn't work any more. Ask for a new one."
-                : "Couldn't get you into the game. Try again in a sec."
-          );
-        }
-        const payload = bootstrapResponseSchema.parse(await readJsonOrThrow(response));
-        if (cancelled || currentAttempt !== requestRef.current) {
-          return;
-        }
-
-        startTransition(() => setBootstrap(payload));
-        setConnectionState("connecting");
-        const protocol = window.location.protocol === "https:" ? "wss" : "ws";
-        const socket = new WebSocket(`${protocol}://${window.location.host}${payload.wsPath}`);
-        socketRef.current = socket;
-
-        socket.addEventListener("open", () => {
-          if (cancelled || currentAttempt !== requestRef.current) {
-            return;
-          }
-          setConnectionState("open");
-          socket.send(JSON.stringify(clientEventSchema.parse({
-            lastEventId: useRoomStore.getState().snapshot?.eventId ?? null,
-            type: "join_room"
-          })));
-        });
-
-        socket.addEventListener("message", (event) => {
-          const parsed = serverEventSchema.parse(JSON.parse(String(event.data)));
-          startTransition(() => applyServerEvent(parsed));
-        });
-
-        socket.addEventListener("close", () => {
-          if (cancelled || intentionalCloseRef.current || currentAttempt !== requestRef.current) {
-            return;
-          }
-          setConnectionState("closed");
-          retryRef.current = window.setTimeout(() => setConnectNonce((value) => value + 1), 1000);
-        });
-
-        socket.addEventListener("error", () => {
-          if (cancelled || intentionalCloseRef.current || currentAttempt !== requestRef.current) {
-            return;
-          }
-          setConnectionState("error");
-          retryRef.current = window.setTimeout(() => setConnectNonce((value) => value + 1), 1000);
-        });
-      } catch (caughtError) {
-        if (cancelled || currentAttempt !== requestRef.current) {
-          return;
-        }
-        setConnectionState("error");
-        setError(caughtError instanceof Error ? caughtError.message : "Couldn't get you into the game. Try again in a sec.");
-      }
-    };
-
-    void bootstrapAndConnect();
-
-    return () => {
-      cancelled = true;
-      intentionalCloseRef.current = true;
-      requestRef.current += 1;
-      if (retryRef.current !== null) {
-        window.clearTimeout(retryRef.current);
-      }
-      socketRef.current?.close(1000, "Leaving room");
-      socketRef.current = null;
-      reset();
-    };
-  }, [applyServerEvent, connectNonce, reset, roomId, setBootstrap, setConnectionState, setError, token]);
-
-  const sendEvent = (event: ClientEvent) => {
-    const socket = socketRef.current;
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
-      setError("Connection dropped. Reconnecting…");
-      return;
-    }
-    socket.send(JSON.stringify(clientEventSchema.parse(event)));
-  };
-
-  return {
-    reconnectNow: () => setConnectNonce((value) => value + 1),
-    sendEvent
-  };
 }
 
 async function toggleFullscreen(): Promise<void> {

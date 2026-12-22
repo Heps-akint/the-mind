@@ -5,7 +5,6 @@ import { chromium, devices } from "@playwright/test";
 const baseUrl = process.env.README_BASE_URL ?? "http://127.0.0.1:4173";
 const docsAssetDir = path.resolve("docs/assets");
 const frameDir = path.resolve("output/readme-frames");
-const focusDelayMs = 2350;
 
 async function ensureDirectory(directoryPath) {
   await fs.mkdir(directoryPath, { recursive: true });
@@ -54,17 +53,10 @@ async function waitForLives(page, lives) {
   );
 }
 
-async function waitForRoundToGoLive(page) {
-  await page.waitForFunction(() => {
-    const state = JSON.parse(window.render_game_to_text());
-    return state.focusRemainingMs === 0 && state.self.handCount > 0;
-  });
-}
-
 async function setName(page, nextName) {
   // The name field lives in the settings menu (speaker button, top right).
   await page.getByRole("button", { name: "Settings" }).click();
-  const input = page.getByLabel("Your name");
+  const input = page.locator(".settings-panel").getByLabel("Your name");
   await input.fill(nextName);
   await input.press("Enter");
   await page.keyboard.press("Escape");
@@ -100,9 +92,15 @@ async function playCard(page, value) {
   await page.getByRole("button", { name: new RegExp(`^${value}`) }).click();
 }
 
-async function readyBoth(hostPage, guestPage) {
-  await hostPage.getByRole("button", { name: "Ready" }).click();
-  await guestPage.getByRole("button", { name: "Ready" }).click();
+async function holdBoth(hostPage, guestPage) {
+  for (const page of [hostPage, guestPage]) {
+    await page.locator(".hand-spot").waitFor();
+    await page.keyboard.down("Space");
+  }
+  for (const page of [hostPage, guestPage]) {
+    await page.locator(".room-live").waitFor();
+    await page.keyboard.up("Space");
+  }
 }
 
 async function captureGameplayAssets(browser) {
@@ -134,14 +132,21 @@ async function captureGameplayAssets(browser) {
   await hostPage.screenshot({ path: path.join(docsAssetDir, "readme-room-ready.png") });
   await hostPage.screenshot({ path: path.join(frameDir, "room-flow-01-ready.png") });
 
-  await readyBoth(hostPage, guestPage);
-  await hostPage.waitForTimeout(500);
+  await guestPage.keyboard.down("Space");
+  await hostPage.waitForTimeout(1100);
+  await hostPage.screenshot({ path: path.join(docsAssetDir, "readme-hands.png") });
+  await hostPage.screenshot({ path: path.join(frameDir, "room-flow-01b-hand.png") });
+
+  await hostPage.keyboard.down("Space");
+  await hostPage.waitForTimeout(1200);
   await hostPage.screenshot({ path: path.join(docsAssetDir, "readme-focus-overlay.png") });
   await hostPage.screenshot({ path: path.join(frameDir, "room-flow-02-focus.png") });
 
-  await hostPage.waitForTimeout(focusDelayMs);
-  await waitForRoundToGoLive(hostPage);
-  await waitForRoundToGoLive(guestPage);
+  await hostPage.locator(".room-live").waitFor();
+  await guestPage.locator(".room-live").waitFor();
+  await hostPage.keyboard.up("Space");
+  await guestPage.keyboard.up("Space");
+  await hostPage.waitForTimeout(500);
   await hostPage.screenshot({ path: path.join(frameDir, "room-flow-03-live-round.png") });
 
   await playCard(hostPage, 10);
@@ -156,10 +161,7 @@ async function captureGameplayAssets(browser) {
   await hostPage.screenshot({ path: path.join(frameDir, "room-flow-05-level-clear.png") });
 
   // Level 2, played cleanly.
-  await hostPage.waitForTimeout(1600);
-  await readyBoth(hostPage, guestPage);
-  await hostPage.waitForTimeout(focusDelayMs);
-  await waitForRoundToGoLive(hostPage);
+  await holdBoth(hostPage, guestPage);
   for (const [page, value] of [[hostPage, 9], [guestPage, 23], [hostPage, 47], [guestPage, 88]]) {
     await playCard(page, value);
     await hostPage.waitForTimeout(450);
@@ -167,10 +169,7 @@ async function captureGameplayAssets(browser) {
   await waitForLevel(hostPage, 3);
 
   // Level 3: the live round shot, then the misplay.
-  await hostPage.waitForTimeout(2000);
-  await readyBoth(hostPage, guestPage);
-  await hostPage.waitForTimeout(focusDelayMs);
-  await waitForRoundToGoLive(hostPage);
+  await holdBoth(hostPage, guestPage);
   await playCard(guestPage, 14);
   await hostPage.waitForTimeout(800);
   await hostPage.screenshot({ path: path.join(docsAssetDir, "readme-live-round.png") });
@@ -178,7 +177,7 @@ async function captureGameplayAssets(browser) {
 
   await playCard(guestPage, 41);
   await waitForLives(hostPage, 1);
-  await hostPage.waitForTimeout(350);
+  await hostPage.waitForTimeout(700);
   await hostPage.screenshot({ path: path.join(docsAssetDir, "readme-misplay.png") });
   await hostPage.screenshot({ path: path.join(frameDir, "misplay-flow-02-life-lost.png") });
 
@@ -201,10 +200,8 @@ async function captureGameplayAssets(browser) {
   await mobilePage.goto(mobileRoom.hostInviteUrl, { waitUntil: "networkidle" });
   await mobileGuestPage.goto(mobileRoom.guestInviteUrl, { waitUntil: "networkidle" });
   await waitForPhase(mobilePage, "between_levels");
-  await readyBoth(mobilePage, mobileGuestPage);
-  await mobilePage.waitForTimeout(focusDelayMs);
-  await waitForRoundToGoLive(mobilePage);
-  await mobilePage.waitForTimeout(300);
+  await holdBoth(mobilePage, mobileGuestPage);
+  await mobilePage.waitForTimeout(600);
   await mobilePage.screenshot({ path: path.join(docsAssetDir, "readme-mobile-room.png") });
 
   await mobileGuestContext.close();

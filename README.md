@@ -48,8 +48,8 @@ So this is about as simple as I could make it:
 You each get some numbered cards (1 to 100) that only you can see. Between you, you have to play every card onto one pile from lowest to highest, without talking. That's it really, the hard part is the timing.
 
 1. **Start a game** by playing the card in your hand, then send the link to the other person.
-2. When you're both in, press **Ready**.
-3. A bowl sounds and a ring closes on screen. That's your cue to stop talking.
+2. When you're both in, have a look at your cards.
+3. **Both hold a hand down on the table** (press and hold, or hold <kbd>Space</kbd>). A bowl sounds and a ring closes while you're both holding. That's your cue to stop talking.
 4. **Play your lowest card when it feels right.** You can only ever play your lowest one.
 5. Every card played has to be higher than the one before it, across both hands.
 6. **Empty both hands to clear the level.** Level 1 deals one card each, level 2 deals two, and so on up to 12.
@@ -61,8 +61,10 @@ You each get some numbered cards (1 to 100) that only you can see. Between you, 
 
 | What happened | What it costs |
 | --- | --- |
-| A card is played while a lower one is still in someone's hand | You lose a life, and the lower cards get thrown out so the round can carry on |
+| A card is played while a lower one is still in someone's hand | You lose a life and the lower cards get thrown out. Both put a hand back down and carry on |
 | You're both stuck and nobody wants to go | One of you asks for a **throwing star**. If the other says yes, you both throw out your lowest card |
+| Somebody needs a second | Either of you can pause. You can talk while it's paused, then you both hold a hand down to start again |
+| Somebody's connection drops | The round stops by itself and waits for them, so nobody loses a life over bad signal |
 | You run out of lives | The run ends. Press **Play again** for fresh cards in the same room |
 
 You start with 2 lives and 1 throwing star. Clearing levels 2, 5 and 8 earns another star, and clearing levels 3, 6 and 9 earns another life.
@@ -79,9 +81,17 @@ It's the table before anyone's sat down. The menu is the hand at the bottom: pla
 
 ### A clean round
 
-<img src="docs/assets/readme-room-flow.gif" alt="Readying up, the focus ring, playing a card and clearing the level" width="900">
+<img src="docs/assets/readme-room-flow.gif" alt="Both hands going down, the ring closing, playing a card and clearing the level" width="900">
 
-Ready up, go quiet while the ring closes, play, and clear the level together.
+Hands down, go quiet while the ring closes, play, and clear the level together.
+
+### Hands on the table
+
+<img src="docs/assets/readme-hands.png" alt="The other person's hand is down, shown as a filled blue circle, and yours is still to come" width="900">
+
+In the real game, everyone puts a hand on the table before each level and takes it off together when they're ready. When you're not in the same room you lose that, and a Ready button doesn't really replace it.
+
+So here you both press and hold. You see (and hear) the other person's hand go down, the two circles slide together, and the ring only closes while you're both there. If either of you lets go, it stops. You do the same after a mistake, a star or a pause, which is also how the real rules work.
 
 ### The table
 
@@ -92,6 +102,8 @@ The line under the pile runs from 1 to 100, and it's probably the bit I like mos
 - every card played gets a dot on the line
 - your own cards hang underneath it as ticks
 - the shaded stretch is the gap between the last card played and your lowest card (which is basically what you're counting in your head anyway)
+
+The light on the table is the two of you as well. Yours comes from the bottom, theirs from the top, and they meet when you're both holding or you clear a level.
 
 Colours always mean the same thing, so you can read the table at a glance:
 
@@ -115,7 +127,9 @@ Cards also fly onto the pile from below when you play them and from above when t
     <td>
       The whole table fits on one screen with no scrolling, down to a 320 by 568 phone.
       <br><br>
-      Tap your card to play it. Your name, sound and room tone are in the settings menu (the speaker button, top right).
+      Tap your card to play it. The screen stays awake while you're playing, and if the tab gets closed you can go back to your last game from the first screen.
+      <br><br>
+      Your name, sound and room tone are in the settings menu (the speaker button, top right).
     </td>
   </tr>
 </table>
@@ -131,7 +145,8 @@ Sound does a lot of the work here, since you're meant to be looking at your card
 | A soft note | A card was played. Higher cards play higher notes, so a clean round climbs like a little melody |
 | The same note, but further away | The other person played (easiest to notice with headphones) |
 | A low drop and two notes clashing | A card was played too early and you lost a life |
-| A bowl | The focus countdown has started, so stop talking |
+| A low held note | Your hand's down. The other person's is a higher one, and together they make a chord |
+| A bowl | You're both holding and the ring's closing, so stop talking |
 | One clear high note | The round is live and you can play |
 | Your notes replayed in order | You cleared the level, and the dots on the line light up along with it |
 | A rising or falling pair of notes | The other person joined or left |
@@ -140,7 +155,7 @@ Sound does a lot of the work here, since you're meant to be looking at your card
 There's also an optional low hum while you play. You can switch it off, or turn sound off completely, in settings.
 
 > [!NOTE]
-> Browsers only allow sound once you've clicked or tapped the page, so the very first moment can be silent. Pressing **Ready** sorts it.
+> Browsers only allow sound once you've clicked or tapped the page, so the very first moment can be silent. Tapping anywhere sorts it.
 
 <br>
 
@@ -148,12 +163,13 @@ There's also an optional low hum while you play. You can switch it off, or turn 
 
 | Key | What it does |
 | --- | --- |
-| <kbd>Space</kbd> | Play your lowest card |
+| <kbd>Space</kbd> | Hold your hand down before a round, then play your lowest card |
+| <kbd>Enter</kbd> | Hand down or up without holding, if holding's awkward |
 | <kbd>P</kbd> | Ask to pause |
 | <kbd>T</kbd> | Ask for a throwing star |
 | <kbd>F</kbd> | Toggle full screen |
 
-On a phone, just tap.
+On a phone, press and hold for your hand, and tap to play.
 
 <br>
 

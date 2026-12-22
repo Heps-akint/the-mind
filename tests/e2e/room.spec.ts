@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Browser, type Page } from "@playwright/test";
 import { createRoomResponseSchema, FOCUS_TRANSITION_MS } from "@shared/protocol";
 
 interface RenderedCard {
@@ -55,7 +55,32 @@ async function misplayLevel(hostPage: Page, guestPage: Page) {
   };
 }
 
-const focusDelayMs = FOCUS_TRANSITION_MS + 400;
+/** Both players hold Space until the round goes live, then let go. */
+async function holdBothHands(first: Page, second: Page) {
+  for (const player of [first, second]) {
+    await expect(player.locator(".hand-spot")).toBeVisible();
+    await player.keyboard.down("Space");
+  }
+  for (const player of [first, second]) {
+    await expect(player.locator(".room-live")).toBeVisible({ timeout: FOCUS_TRANSITION_MS + 3000 });
+    await player.keyboard.up("Space");
+  }
+}
+
+async function openRoom(
+  { baseURL, browser, page, request }: { baseURL: string | undefined; browser: Browser; page: Page; request: APIRequestContext },
+  deals: Record<number, { host: number[]; guest: number[] }>
+) {
+  const response = await request.post(`${baseURL}/api/rooms`, { data: { debugPreset: { deals, seed: 97531 } } });
+  expect(response.ok()).toBeTruthy();
+  const room = createRoomResponseSchema.parse(await response.json());
+  const guestContext = await browser.newContext();
+  const guestPage = await guestContext.newPage();
+  await page.goto(room.hostInviteUrl);
+  await guestPage.goto(room.guestInviteUrl);
+  await expect.poll(async () => (await renderText(page)).phase).toBe("between_levels");
+  return { guestContext, guestPage, room };
+}
 
 test("host and guest can clear level 1 then trigger a level 2 misplay", async ({
   browser,
@@ -93,10 +118,7 @@ test("host and guest can clear level 1 then trigger a level 2 misplay", async ({
   await expect.poll(async () => (await renderText(page)).phase).toBe("between_levels");
   await expect.poll(async () => (await renderText(guestPage)).phase).toBe("between_levels");
 
-  await page.getByRole("button", { name: "Ready" }).click();
-  await guestPage.getByRole("button", { name: "Ready" }).click();
-
-  await page.waitForTimeout(focusDelayMs);
+  await holdBothHands(page, guestPage);
 
   await page.getByRole("button", { name: /10/ }).click();
   await guestPage.getByRole("button", { name: /90/ }).click();
@@ -104,10 +126,7 @@ test("host and guest can clear level 1 then trigger a level 2 misplay", async ({
   await expect.poll(async () => (await renderText(page)).level).toBe(2);
   await expect.poll(async () => (await renderText(page)).phase).toBe("between_levels");
 
-  await page.getByRole("button", { name: "Ready" }).click();
-  await guestPage.getByRole("button", { name: "Ready" }).click();
-
-  await page.waitForTimeout(focusDelayMs);
+  await holdBothHands(page, guestPage);
 
   await page.getByRole("button", { name: /40/ }).click();
 
@@ -143,9 +162,7 @@ test("rematch deals fresh opening hands in the same room", async ({
   await expect.poll(async () => (await renderText(page)).phase).toBe("between_levels");
   await expect.poll(async () => (await renderText(guestPage)).phase).toBe("between_levels");
 
-  await page.getByRole("button", { name: "Ready" }).click();
-  await guestPage.getByRole("button", { name: "Ready" }).click();
-  await page.waitForTimeout(focusDelayMs);
+  await holdBothHands(page, guestPage);
 
   const openingHands = await misplayLevel(page, guestPage);
 
@@ -153,9 +170,7 @@ test("rematch deals fresh opening hands in the same room", async ({
   await expect.poll(async () => (await renderText(page)).lives).toBe(1);
   await expect.poll(async () => (await renderText(guestPage)).lives).toBe(1);
 
-  await page.getByRole("button", { name: "Ready" }).click();
-  await guestPage.getByRole("button", { name: "Ready" }).click();
-  await page.waitForTimeout(focusDelayMs);
+  await holdBothHands(page, guestPage);
 
   await misplayLevel(page, guestPage);
 
@@ -168,9 +183,7 @@ test("rematch deals fresh opening hands in the same room", async ({
   await expect.poll(async () => (await renderText(page)).phase).toBe("between_levels");
   await expect.poll(async () => (await renderText(guestPage)).phase).toBe("between_levels");
 
-  await page.getByRole("button", { name: "Ready" }).click();
-  await guestPage.getByRole("button", { name: "Ready" }).click();
-  await page.waitForTimeout(focusDelayMs);
+  await holdBothHands(page, guestPage);
 
   const rematchHostState = await renderText(page);
   const rematchGuestState = await renderText(guestPage);
@@ -213,32 +226,24 @@ test("request overlays stay inside the viewport and clear of the hand", async ({
   await guestPage.goto(room.guestInviteUrl);
   await expect.poll(async () => (await renderText(page)).phase).toBe("between_levels");
 
-  await page.getByRole("button", { name: "Ready" }).click();
-  await guestPage.getByRole("button", { name: "Ready" }).click();
-  await page.waitForTimeout(focusDelayMs);
+  await holdBothHands(page, guestPage);
   await page.getByRole("button", { name: "Throw star" }).click();
 
   await expect(page.locator(".request-sheet")).toBeVisible();
-  await expect(page.locator(".event-banner")).toBeVisible();
 
   const layout = await page.evaluate(() => {
     const sheet = document.querySelector(".request-sheet")?.getBoundingClientRect();
-    const banner = document.querySelector(".event-banner")?.getBoundingClientRect();
     const hand = document.querySelector(".hand-zone")?.getBoundingClientRect();
 
-    if (!sheet || !banner || !hand) {
+    if (!sheet || !hand) {
       throw new Error("Expected request layout was not rendered.");
     }
 
     return {
-      bannerBottom: banner.bottom,
-      bannerLeft: banner.left,
-      bannerRight: banner.right,
       handTop: hand.top,
       sheetBottom: sheet.bottom,
       sheetLeft: sheet.left,
       sheetRight: sheet.right,
-      viewportHeight: window.innerHeight,
       viewportWidth: window.innerWidth
     };
   });
@@ -246,9 +251,6 @@ test("request overlays stay inside the viewport and clear of the hand", async ({
   expect(layout.sheetLeft).toBeGreaterThanOrEqual(0);
   expect(layout.sheetRight).toBeLessThanOrEqual(layout.viewportWidth);
   expect(layout.sheetBottom).toBeLessThanOrEqual(layout.handTop);
-  expect(layout.bannerLeft).toBeGreaterThanOrEqual(0);
-  expect(layout.bannerRight).toBeLessThanOrEqual(layout.viewportWidth);
-  expect(layout.bannerBottom).toBeLessThanOrEqual(layout.viewportHeight);
 
   await guestContext.close();
 });
@@ -285,9 +287,7 @@ test("the full room remains usable without scrolling at 320 by 568", async ({
   await expect.poll(async () => (await renderText(page)).phase).toBe("between_levels");
   await expectRoomFitsViewport(page);
 
-  await page.getByRole("button", { name: "Ready" }).click();
-  await guestPage.getByRole("button", { name: "Ready" }).click();
-  await page.waitForTimeout(focusDelayMs);
+  await holdBothHands(page, guestPage);
   await expect(page.getByRole("button", { name: /18/ })).toBeEnabled();
   await expectRoomFitsViewport(page);
 
@@ -340,4 +340,72 @@ test("playing the start card opens a room with an empty seat", async ({ page }) 
   await page.waitForURL(/\/room\/[a-z0-9]+$/u);
   await expect.poll(async () => (await renderText(page)).phase).toBe("waiting");
   await expect(page.getByText("Empty seat")).toBeVisible();
+});
+
+test("the ring only closes while both hands stay down", async ({ browser, page, request, baseURL }) => {
+  const { guestContext, guestPage } = await openRoom({ baseURL, browser, page, request }, { 1: { guest: [90], host: [10] } });
+
+  const spot = page.locator(".hand-spot");
+  await expect(spot).toBeVisible();
+  const bounds = await spot.boundingBox();
+  expect(bounds).not.toBeNull();
+  await page.mouse.move((bounds?.x ?? 0) + (bounds?.width ?? 0) / 2, (bounds?.y ?? 0) + (bounds?.height ?? 0) / 2);
+  await page.mouse.down();
+
+  // Your hand shows up on the other side of the table.
+  await expect(guestPage.getByText("Your partner's hand is down. Hold yours down too.")).toBeVisible();
+  await guestPage.keyboard.down("Space");
+  await expect(page.getByText("No more talking")).toBeVisible();
+
+  await page.mouse.up();
+  await expect.poll(async () => (await renderText(guestPage)).phase).toBe("between_levels");
+
+  // The circles mustn't have moved, or a second press would miss.
+  await page.mouse.down();
+  await expect(page.locator(".room-live")).toBeVisible({ timeout: FOCUS_TRANSITION_MS + 3000 });
+  await page.mouse.up();
+  await guestPage.keyboard.up("Space");
+  await guestContext.close();
+});
+
+test("a double tap plays one card, and pressing with no cards does nothing", async ({ browser, page, request, baseURL }) => {
+  const { guestContext, guestPage } = await openRoom(
+    { baseURL, browser, page, request },
+    { 1: { guest: [90], host: [10] }, 2: { guest: [95, 96], host: [1, 2] } }
+  );
+  await holdBothHands(page, guestPage);
+
+  await page.getByRole("button", { name: /^10/ }).click();
+  await expect.poll(async () => (await renderText(page)).self.hand).toEqual([]);
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(300);
+  await expect(page.locator(".reconnect-strip")).toHaveCount(0);
+  await guestPage.getByRole("button", { name: /^90/ }).click();
+  await expect.poll(async () => (await renderText(page)).level).toBe(2);
+
+  await holdBothHands(page, guestPage);
+  await page.locator(".hand-card-active").dblclick();
+  await page.waitForTimeout(400);
+  const state = await renderText(page);
+  expect(state.self.hand).toEqual([2]);
+  expect(state.pile.map((card) => card.value)).toEqual([1]);
+  await guestContext.close();
+});
+
+test("losing a player stops the round, and they get their cards back", async ({ browser, page, request, baseURL }) => {
+  const { guestContext, guestPage } = await openRoom({ baseURL, browser, page, request }, { 1: { guest: [90], host: [10] } });
+  await holdBothHands(page, guestPage);
+
+  await guestPage.goto("about:blank");
+  await expect(page.getByText("Your partner dropped out")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^10/ })).toBeDisabled();
+
+  await guestPage.goBack();
+  await expect(page.getByText("Your partner's back")).toBeVisible();
+  await expect.poll(async () => (await renderText(guestPage)).self.hand).toEqual([90]);
+  await holdBothHands(page, guestPage);
+  await page.getByRole("button", { name: /^10/ }).click();
+  await expect.poll(async () => (await renderText(guestPage)).pile.map((card) => card.value)).toEqual([10]);
+  await guestContext.close();
 });

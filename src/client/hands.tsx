@@ -64,11 +64,10 @@ export function HandSpot(props: {
   partnerDown: boolean;
   closingUntil: number | null;
   onDown: () => void;
-  onUp: () => void;
+  onUp: (tapped: boolean) => void;
 }) {
   const { onDown, onUp } = props;
   const [holding, setHolding] = useState(false);
-  const [tapped, setTapped] = useState(false);
   const pressedAtRef = useRef(0);
   const down = holding || props.selfDown;
   const closing = props.closingUntil !== null;
@@ -79,7 +78,6 @@ export function HandSpot(props: {
     }
     pressedAtRef.current = Date.now();
     setHolding(true);
-    setTapped(false);
     onDown();
   };
 
@@ -88,8 +86,7 @@ export function HandSpot(props: {
       return;
     }
     setHolding(false);
-    setTapped(Date.now() - pressedAtRef.current < TAP_MS);
-    onUp();
+    onUp(Date.now() - pressedAtRef.current < TAP_MS);
   };
 
   const toggle = () => {
@@ -134,7 +131,7 @@ export function HandSpot(props: {
 
   return (
     <button
-      aria-label="Hold your hand down"
+      aria-label="Hold the amber circle"
       aria-pressed={down}
       className="hand-spot"
       // Screen readers press with a click that has no pointer behind it.
@@ -165,7 +162,15 @@ export function HandSpot(props: {
     >
       <HandDiscs partner={props.partnerDown} self={down} together={closing} />
       {props.closingUntil !== null ? <ClosingRing endsAt={props.closingUntil} key={props.closingUntil} /> : null}
-      <span aria-hidden="true" className="hand-spot-label">{down ? "" : tapped ? "Keep holding" : "Hold"}</span>
+      {!down ? (
+        <span aria-hidden="true" className="hand-spot-label">
+          <svg fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" viewBox="0 0 28 30">
+            <path d="M6 10a7 7 0 1 1 13 0" />
+            <path d="M10.5 17V7.5a2 2 0 0 1 4 0v6a2 2 0 0 1 4 0v1.6a2 2 0 0 1 4 0v1.7a2 2 0 0 1 4 0V20c0 3-1.4 5.5-3.5 8H12l-8-9a2.2 2.2 0 0 1 3.1-3.1l3.4 3Z" />
+          </svg>
+          Hold
+        </span>
+      ) : null}
     </button>
   );
 }

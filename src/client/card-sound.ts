@@ -633,12 +633,26 @@ export function createSoundEngine(): SoundEngine {
         return end + 0.6;
       }
       case "game_won": {
-        const start = at + 0.32;
-        const end = arpeggio(event.melody, start, 0.08 * ALERT_GAIN);
-        pad([196, 246.94, D4, 493.88], end + 0.05, { decay: 1.2, gain: 0.03 * ALERT_GAIN });
-        pad([D4, Fs4, A4, D5, 739.99], end + 0.75, { attack: 0.1, decay: 2.8, gain: 0.032 * ALERT_GAIN });
-        mallet(1174.66, end + 0.78, { decay: 2, distance: 0.5, gain: 0.06 * ALERT_GAIN });
-        return end + 1.4;
+        const end = arpeggio(event.melody, at + 0.32, 0.08 * ALERT_GAIN);
+        // A slower answer to the last run of cards, alternating sides of the table.
+        const B4 = 493.88;
+        const Fs5 = 739.99;
+        const D6 = 1174.66;
+        pad([98, 196, D4, B4], end + 0.02, { attack: 0.17, decay: 2.8, gain: 0.033 });
+        mallet(B4, end + 0.07, { decay: 1.6, gain: 0.065 });
+        mallet(D5, end + 0.315, { decay: 1.8, distance: 0.7, gain: 0.049 });
+        mallet(A5, end + 0.56, { decay: 1.5, gain: 0.055 });
+
+        // Resolve as the win appears. The two hand notes return an octave lower.
+        const home = end + 0.98;
+        pad([SCALE_ROOT_HZ, 220, D4, Fs4, D5], home, { attack: 0.12, decay: 4.3, gain: 0.036 });
+        sine({ at: home, attack: 0.055, decay: 4.1, frequency: 73.42, gain: 0.066, reverb: 0.32, wave: "warm" });
+        mallet(D6, home + 0.05, { decay: 3.1, distance: 0.6, gain: 0.066 });
+        sine({ at: home + 0.085, attack: 0.12, decay: 1.4, frequency: D6 * 2, gain: 0.008, reverb: 0.6 });
+        mallet(A5, home + 0.49, { decay: 2.65, gain: 0.034 });
+        mallet(Fs5, home + 0.77, { decay: 2.4, distance: 0.9, gain: 0.024 });
+        mallet(D5, home + 1.2, { decay: 2.8, distance: 0.9, gain: 0.031 });
+        return home + 2;
       }
       case "game_lost": {
         // Leaves the scale on purpose: F natural turns the key minor.

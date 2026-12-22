@@ -535,7 +535,7 @@ function RulesCard(props: { onClose: () => void }) {
                 <p>One of you starts a game and sends the other the link. They just open it and they're in (no account or anything).</p>
               </li>
               <li>
-                <h3>Look at your cards, then hold a hand down</h3>
+                <h3>Look at your cards, then press and hold the amber circle</h3>
                 <p>When you're both holding, a ring closes. From then on, no talking until the level's done. If either of you lets go early it just stops, so take your time.</p>
               </li>
               <li>
@@ -801,6 +801,7 @@ function RoomScreen(props: { roomId: string; token: string | null }) {
         focusing && "room-focusing",
         live && "room-live",
         snapshot.phase === "waiting" && "room-waiting",
+        snapshot.phase === "won" && !showTable && "room-won",
         connectionInterrupted && "room-screen-interrupted"
       )}
     >
@@ -1106,9 +1107,10 @@ function HandsPanel(props: {
   onRename: (name: string) => void;
 }) {
   const { focusing, names, other, self, snapshot } = props;
+  const [tapped, setTapped] = useState(false);
   const heading = handsHeading(snapshot, other, names);
   const partner = sentenceStart(names.partner);
-  const askName = isUnnamed(self) && snapshot.currentLevel === 1 && snapshot.phase === "between_levels" && !self.ready;
+  const askName = isUnnamed(self) && snapshot.currentLevel === 1 && !snapshot.pendingRequest;
 
   // On short screens these keep their space while the ring closes, so the circles stay put.
   const quiet = focusing ? "hands-quiet" : undefined;
@@ -1120,12 +1122,14 @@ function HandsPanel(props: {
     status = `${partner}'s away at the moment.`;
   } else if (self.ready) {
     status = `Waiting for ${names.partner} to put a hand down.`;
+  } else if (tapped) {
+    status = "Keep pressing until the ring closes.";
   } else if (other.ready) {
-    status = `${partner}'s hand is down. Hold yours down too.`;
+    status = `${partner}'s ready. Hold the amber circle.`;
   } else {
     status = (
       <>
-        Hold your hand down when you're ready.
+        Press and hold the amber circle.
         <span className="keyboard-only"> Space works too.</span>
       </>
     );
@@ -1143,7 +1147,10 @@ function HandsPanel(props: {
         // A dropped connection takes your hand off the table, so start fresh when it's back.
         key={props.connected ? "on" : "off"}
         onDown={() => props.sendEvent({ type: "hand_down" })}
-        onUp={() => props.sendEvent({ type: "hand_up" })}
+        onUp={(wasTap) => {
+          setTapped(wasTap);
+          props.sendEvent({ type: "hand_up" });
+        }}
         partnerDown={other.ready}
         selfDown={self.ready}
       />

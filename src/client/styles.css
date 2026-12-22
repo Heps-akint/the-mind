@@ -852,14 +852,29 @@ input:focus-visible {
   opacity: 1;
 }
 
-/* No cards out yet, so the invite gets their space. */
-.room-waiting .hand-zone,
-.room-waiting .table-actions {
+/* Before the deal and after the last card, give the empty hand's space back to the table. */
+:is(.room-waiting, .room-won) :is(.hand-zone, .table-actions) {
   display: none;
 }
 
 .room-waiting .game-board {
   grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.room-won .game-board {
+  grid-template-rows: auto minmax(0, 1fr) auto clamp(0px, 24svh - 6rem, 10rem);
+}
+
+.room-won .state-message {
+  /* Use the full middle row so the glow fits and enlarged text can still scroll. */
+  height: 100%;
+  align-content: safe center;
+  overflow-wrap: anywhere;
+}
+
+.room-won .ui-button {
+  max-width: 100%;
+  white-space: normal;
 }
 
 .table-actions.table-actions-idle {
@@ -1146,8 +1161,7 @@ input:focus-visible {
 }
 
 /* The glow round the circles needs to spill past the panel. */
-.state-message.state-message-hands,
-.state-message:has(> .discs) {
+.state-message.state-message-hands {
   overflow: visible;
 }
 
@@ -1268,6 +1282,7 @@ input:focus-visible {
 
 .disc-self {
   --disc-color: var(--you);
+  background: rgba(244, 181, 71, 0.1);
   transform: translateX(36%);
 }
 
@@ -1293,15 +1308,21 @@ input:focus-visible {
 
 .hand-spot-label {
   position: absolute;
-  left: 50%;
-  width: calc(var(--disc) * 0.7);
+  right: calc(var(--disc) * 0.04);
+  width: calc(var(--disc) * 0.68);
+  display: grid;
+  justify-items: center;
+  gap: 0.15rem;
   color: var(--you);
+  font-size: clamp(0.8125rem, var(--disc) * 0.15, 1rem);
   font-weight: 700;
-  line-height: 1.15;
+  line-height: 1.05;
   pointer-events: none;
   text-align: center;
-  /* Sits in the part of your circle that theirs doesn't cross. */
-  transform: translateX(22%);
+}
+
+.hand-spot-label svg {
+  width: clamp(1rem, var(--disc) * 0.26, 2rem);
 }
 
 .closing-ring {
@@ -1359,6 +1380,18 @@ input:focus-visible {
   --disc: clamp(5.25rem, 17vh, 9.5rem);
   margin-bottom: 0.5rem;
 }
+
+.room-won .disc {
+  animation: hands-meet 1.2s var(--ease) both;
+}
+
+@keyframes hands-meet {
+  from { transform: translateX(var(--start)); }
+  to { transform: translateX(0); }
+}
+
+.room-won .disc-partner { --start: -36%; }
+.room-won .disc-self { --start: 36%; }
 
 .invite-buttons {
   display: flex;
@@ -1984,6 +2017,18 @@ input:focus-visible {
 }
 
 @media (max-width: 360px) {
+  .level-of {
+    display: none;
+  }
+
+  .room-bar {
+    gap: 0.5rem;
+  }
+
+  .resource {
+    gap: 0;
+  }
+
   /* Not enough room for the seat's explanation next to its name. */
   .seat-empty .partner-count {
     visibility: hidden;
@@ -2017,7 +2062,28 @@ input:focus-visible {
   }
 }
 
-/* The recap and the name box are the first things to go when there's no room. */
+/* Keep the space for both lines when the other player puts their hand down. */
+@media (min-height: 481px) and (max-height: 800px) and (max-width: 520px) {
+  .hands-footer .hands-status {
+    min-height: 3em;
+  }
+}
+
+/* Keep the name box's space when you put your hand down. */
+.hand-spot[aria-pressed="true"] + .hands-footer .name-editor {
+  visibility: hidden;
+}
+
+@media (min-height: 721px) and (max-height: 890px) {
+  .state-message-hands:has(.name-editor) {
+    --disc: clamp(4.5rem, 25svh - 7rem, 7rem);
+  }
+
+  .hands-footer:has(.name-editor) .hands-status {
+    min-height: 1.5em;
+  }
+}
+
 @media (max-height: 720px) {
   .state-message .hands-recap,
   .hands-footer .name-editor {
@@ -2025,8 +2091,14 @@ input:focus-visible {
   }
 }
 
+@media (max-height: 660px) {
+  .room-screen:has(.hand-spot) .table-actions {
+    display: none;
+  }
+}
+
 @media (max-height: 640px) {
-  .room-screen:not(.room-waiting) .game-board {
+  .room-screen:not(.room-waiting, .room-won) .game-board {
     grid-template-rows: auto minmax(0, 1fr) auto clamp(6.5rem, 25vh, 10rem) auto;
   }
 
@@ -2042,7 +2114,7 @@ input:focus-visible {
     padding-bottom: 0.7rem;
   }
 
-  .state-message {
+  .state-message:not(.state-message-hands) {
     gap: 0.45rem;
   }
 
@@ -2116,6 +2188,23 @@ input:focus-visible {
 
 /* A phone on its side: hardly any height, plenty of width, so the words go either side of the circles. */
 @media (max-height: 480px) and (orientation: landscape) {
+  /* Leave room for the closing ring even at 320px high. */
+  .room-screen:has(.hand-spot) .game-board {
+    grid-template-rows: auto minmax(0, 1fr) auto min(6.5rem, 21svh);
+  }
+
+  .room-won .state-message {
+    width: min(44rem, 100%);
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 1.5rem;
+  }
+
+  .room-won .state-message > .discs {
+    grid-row: 1 / span 4;
+    align-self: center;
+    margin: 0;
+  }
+
   .state-message-hands {
     --disc: 3.9rem;
     width: min(48rem, 100%);
